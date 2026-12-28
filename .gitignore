@@ -1,0 +1,16 @@
+# Built frontend assets (reproducible via `node tools/build.cjs`)
+/dist/
+/Preview*.html
+
+# Rust / Tauri build outputs
+/src-tauri/target/
+
+# Local Windows build outputs & QA reports
+/Release-*/
+/Windows-QA.txt
+
+# OS & editor clutter
+.DS_Store
+Thumbs.db
+*.tmp
+node_modules/

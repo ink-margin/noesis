@@ -1,0 +1,17 @@
+{
+  "name": "noesis",
+  "version": "0.10.0",
+  "private": true,
+  "description": "Noesis · 思想漫游 — 一款顺应大脑与意识流习惯的本地空间化思考笔记软件",
+  "license": "MIT",
+  "engines": {
+    "node": ">=22.0.0"
+  },
+  "scripts": {
+    "build": "node tools/build.cjs",
+    "preview": "node tools/preview.cjs Preview.html",
+    "test": "node --test --test-concurrency=1 tests/*.test.cjs",
+    "test:large": "node tools/large-space.cjs",
+    "icons:icns": "node tools/build-icns.cjs"
+  }
+}

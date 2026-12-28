@@ -1,0 +1,210 @@
+name: Release
+
+on:
+  push:
+    tags:
+      - 'v*'
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: 'Release tag name (e.g. v0.10.0)'
+        required: true
+        default: 'v0.10.0'
+
+permissions:
+  contents: write
+
+jobs:
+  build-windows:
+    name: Build Windows x64
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: swatinem/rust-cache@v2
+        with:
+          workspaces: src-tauri -> target
+
+      - name: Build frontend assets
+        run: node tools/build.cjs
+
+      - name: Run JavaScript test suite
+        shell: bash
+        run: node --test --test-concurrency=1 tests/*.test.cjs
+
+      - name: Run Rust tests
+        run: cargo test --locked --release --manifest-path src-tauri/Cargo.toml
+
+      - name: Build Windows release binary
+        run: cargo build --locked --release --manifest-path src-tauri/Cargo.toml
+
+      - name: Stage, verify, and package Windows Setup & Portable
+        shell: powershell
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $version = (Get-Content src-tauri/tauri.conf.json -Raw | ConvertFrom-Json).version
+          $bin = 'src-tauri\target\release'
+          $stage = New-Item -ItemType Directory -Path 'release-win-stage' -Force
+          $out = New-Item -ItemType Directory -Path 'release-win-out' -Force
+          Copy-Item -LiteralPath (Join-Path $bin 'noesis.exe') -Destination (Join-Path $stage 'Noesis.exe')
+          $loader = Join-Path $bin 'WebView2Loader.dll'
+          if (-not (Test-Path -LiteralPath $loader)) {
+            $loader = Get-ChildItem -Path 'src-tauri\target\release\build' -Recurse -Filter 'WebView2Loader.dll' |
+              Where-Object { $_.FullName -match 'x64' } | Select-Object -First 1 -ExpandProperty FullName
+          }
+          if (-not $loader -or -not (Test-Path -LiteralPath $loader)) {
+            throw 'WebView2Loader.dll not found in Cargo release output'
+          }
+          Copy-Item -LiteralPath $loader -Destination (Join-Path $stage 'WebView2Loader.dll')
+          Copy-Item -LiteralPath 'packaging\README.txt','packaging\THIRD-PARTY-NOTICES.txt' -Destination $stage
+
+          node tools/verify.cjs $stage.FullName
+          if ($LASTEXITCODE -ne 0) { throw 'verify.cjs failed' }
+
+          & 'tools\build-setup.ps1' -Stage $stage.FullName
+          if ($LASTEXITCODE -ne 0) { throw 'build-setup.ps1 failed' }
+
+          $setupName = "Noesis-$version-Windows-x64-Setup.exe"
+          Copy-Item -LiteralPath (Join-Path $stage $setupName) -Destination (Join-Path $out $setupName)
+
+          $portableDir = New-Item -ItemType Directory -Path 'release-win-portable\Noesis-Portable' -Force
+          Copy-Item -LiteralPath (Join-Path $stage 'Noesis.exe'),(Join-Path $stage 'WebView2Loader.dll'),(Join-Path $stage 'README.txt'),(Join-Path $stage 'THIRD-PARTY-NOTICES.txt') -Destination $portableDir
+          Compress-Archive -Path $portableDir.FullName -DestinationPath (Join-Path $out "Noesis-$version-Windows-x64-Portable.zip") -Force
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: windows-dist
+          path: release-win-out/*
+
+  build-macos:
+    name: Build macOS (${{ matrix.arch_label }})
+    runs-on: macos-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - target: aarch64-apple-darwin
+            arch_label: AppleSilicon
+            run_tests: true
+          - target: x86_64-apple-darwin
+            arch_label: Intel
+            run_tests: false
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: ${{ matrix.target }}
+      - uses: swatinem/rust-cache@v2
+        with:
+          workspaces: src-tauri -> target
+
+      - name: Build frontend assets
+        run: node tools/build.cjs
+
+      - name: Run JavaScript test suite
+        run: node --test --test-concurrency=1 tests/*.test.cjs
+
+      - name: Run Rust tests (native host arch)
+        if: matrix.run_tests
+        run: cargo test --locked --manifest-path src-tauri/Cargo.toml
+
+      - name: Build high-resolution macOS .icns icon
+        run: |
+          set -euo pipefail
+          WORK=$(mktemp -d)
+          ICONSET="$WORK/Noesis.iconset"
+          mkdir -p "$ICONSET"
+          if qlmanage -t -s 1024 -o "$WORK" src-tauri/icons/noesis.svg >/dev/null 2>&1 && [ -f "$WORK/noesis.svg.png" ]; then
+            SRC_PNG="$WORK/noesis.svg.png"
+            for sz in 16 32 128 256 512; do
+              sips -z $sz $sz "$SRC_PNG" --out "$ICONSET/icon_${sz}x${sz}.png" >/dev/null
+              dbl=$((sz * 2))
+              sips -z $dbl $dbl "$SRC_PNG" --out "$ICONSET/icon_${sz}x${sz}@2x.png" >/dev/null
+            done
+            iconutil -c icns "$ICONSET" -o src-tauri/icons/icon.icns
+            echo "Generated Retina icon.icns from noesis.svg"
+          else
+            node tools/build-icns.cjs
+            echo "Fallback icon.icns generated from icon.ico"
+          fi
+          rm -rf "$WORK"
+
+      - name: Build macOS .app bundle
+        run: npx --yes @tauri-apps/cli@2 build --config src-tauri/tauri.macos.conf.json --target ${{ matrix.target }} --bundles app
+
+      - name: Package macOS .dmg
+        run: |
+          set -euo pipefail
+          VERSION=$(node -p "require('./src-tauri/tauri.conf.json').version")
+          APP_PATH="src-tauri/target/${{ matrix.target }}/release/bundle/macos/Noesis.app"
+          test -d "$APP_PATH"
+          mkdir -p dmg-staging release-mac-out
+          cp -R "$APP_PATH" dmg-staging/Noesis.app
+          ln -s /Applications dmg-staging/Applications
+          DMG_PATH="release-mac-out/Noesis-${VERSION}-macOS-${{ matrix.arch_label }}.dmg"
+          hdiutil create -volname "Noesis ${VERSION}" -srcfolder dmg-staging -ov -format UDZO "$DMG_PATH"
+          ls -lh "$DMG_PATH"
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: macos-dist-${{ matrix.arch_label }}
+          path: release-mac-out/*.dmg
+
+  publish-release:
+    name: Publish GitHub Release
+    runs-on: ubuntu-latest
+    needs: [build-windows, build-macos]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+
+      - uses: actions/download-artifact@v4
+        with:
+          path: downloaded
+
+      - name: Assemble release assets and SHA256SUMS
+        run: |
+          set -euo pipefail
+          mkdir -p release-assets
+          cp downloaded/windows-dist/* release-assets/
+          cp downloaded/macos-dist-AppleSilicon/* release-assets/
+          cp downloaded/macos-dist-Intel/* release-assets/
+          (cd release-assets && sha256sum * > SHA256SUMS.txt)
+          ls -lh release-assets
+
+      - name: Create or update GitHub Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          VERSION=$(node -p "require('./src-tauri/tauri.conf.json').version")
+          TAG="${{ github.event_name == 'push' && github.ref_name || inputs.tag }}"
+          cat <<'EOF' > release-notes.md
+          # Noesis · 思想漫游
+
+          ### 下载说明
+          - **Windows x64 安装版**：`Noesis-VERSION-Windows-x64-Setup.exe`
+          - **Windows x64 便携版**：`Noesis-VERSION-Windows-x64-Portable.zip`（解压后保持与 `WebView2Loader.dll` 同目录运行）
+          - **macOS（M 系列 Apple Silicon）**：`Noesis-VERSION-macOS-AppleSilicon.dmg`
+          - **macOS（Intel 芯片）**：`Noesis-VERSION-macOS-Intel.dmg`
+
+          > **macOS 首次打开提示**：开源版本暂未购买苹果商业签名与公证。拖入「应用程序」后若系统提示“无法验证开发者”或“已损坏”，请在终端运行一次：
+          > ```bash
+          > xattr -cr /Applications/Noesis.app
+          > ```
+          EOF
+          sed -i "s/VERSION/${VERSION}/g" release-notes.md
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            gh release upload "$TAG" release-assets/* --clobber
+            gh release edit "$TAG" --notes-file release-notes.md
+          else
+            gh release create "$TAG" release-assets/* --title "Noesis ${VERSION} · 思想漫游" --notes-file release-notes.md
+          fi
