@@ -198,15 +198,16 @@ function buildWatercolorCloud(rx,ry,seed,style,ink,night,mini){
   return {canvas:out.canvas,w:rx*3.04,h:ry*2.96,rx};
 }
 // Wind-combed sheer cloud-mist veil (for unidirectional downwind drift in Currents, whiteBreeze & Tab thumbnails).
-// Carves genuine airy sky-gaps (云隙) between wispy watercolor cloud ribbons & puffs so 60fps drift reads unmistakably,
-// matching the living visual vitality of ink wash and nebula filaments while staying light & airy on paper.
+// Uses wide wet-on-wet watercolor feathering & pure-hue pastel shading (zero muddy charcoal or harsh blotches)
+// with soft airy cloud-gaps so motion stays unmistakable while light-to-dark transitions remain buttery smooth.
 function buildCloudVeil(seed,variant,ink,night,mini=false){
   const cw=mini?132:224,ch=mini?92:156;
   const out=surface(cw,ch);
   const img=out.createImageData?.(cw,ch);
   const base=hexRgb(ink);
-  const rgb=night?mixRgb(base,[228,244,255],.42):mixRgb(base,[255,255,253],.12);
-  const deepRgb=night?mixRgb(base,[166,206,238],.22):mixRgb(base,[26,54,60],.14);
+  // Stay strictly inside clean luminous pastel hues (never muddy dark gray/charcoal).
+  const rgb=night?mixRgb(base,[228,244,255],.44):mixRgb(base,[255,255,253],.20);
+  const richRgb=night?mixRgb(base,[188,220,248],.26):mixRgb(base,[255,255,253],.04);
   const sunlit=night?[244,251,255]:[255,255,253];
   if(!img||!img.data){
     out.fillStyle=ink;
@@ -216,34 +217,34 @@ function buildCloudVeil(seed,variant,ink,night,mini=false){
   const ox=rand(s,1)*31,oy=rand(s,2)*31;
   const data=img.data;
   for(let py=0;py<ch;py++){
-    const ny=(py/(ch-1)*2-1)*1.34;
+    const ny=(py/(ch-1)*2-1)*1.38;
     for(let px=0;px<cw;px++){
-      const nx=(px/(cw-1)*2-1)*1.38;
+      const nx=(px/(cw-1)*2-1)*1.42;
       // Wind-combed coordinates (flowing left -> right with slight upward lift).
       const wx=nx+ny*.16,wy=ny-nx*.08;
-      const warp=fbm4(wx*1.35+ox,wy*2.45+oy,s+19)-.5;
-      // Variant 0: distinct drifting cumulus puffs & sunlit crests; Variant 1: sleek wind-combed cirrus bands.
-      const n1=fbm4(wx*(variant?1.22:1.78)+warp*.92+ox,wy*(variant?5.1:3.55)+warp*.42+oy,s+47);
-      const nCut=fbm4(wx*(variant?1.75:2.25)-warp*.65+ox+7.3,wy*(variant?3.6:2.9)+oy+4.1,s+137);
-      const nFine=fbm4(wx*(variant?2.8:3.4)+ox,wy*(variant?7.0:5.4)+oy,s+91);
-      // Separated drifting lobes (with real open air between wisps) so sliding motion never blurs into a flat puddle.
-      const d1=ellipseDist(nx,ny,variant?-.34:-.28,variant?-.26:-.08,.70,.50);
-      const d2=ellipseDist(nx,ny,variant?.36:.32,variant?.20:.12,.76,.44);
-      const d3=ellipseDist(nx,ny,variant?.06:-.02,variant?-.04:-.26,.58,.36);
-      const dist=smin(smin(d1,d2,.22),d3,.24);
-      const env=clamp(1.08-dist*.98)*smooth((1.38-Math.abs(nx))/.32)*smooth((1.34-Math.abs(ny))/.30);
-      // Carve wind-swept transparent sky gaps (nCut) right through the cloud mass for clear filamentous motion.
-      const gap=smooth((nCut-.50)/.22)*.52;
-      const mist=env+(n1-.46)*.92+(nFine-.50)*.24-gap;
-      const wisp=smooth((mist-.42)/.22);
-      const crest=smooth((mist-.56)/.18);
-      const a=(wisp*.28+crest*.34)*(.78+.30*smooth((.35-ny)/.85));
-      if(a<.008)continue;
-      const hi=smooth((.34-ny)/.84)*smooth((n1-.45)/.32)*.52;
-      const sh=smooth((ny+.16)/.90)*crest*.22;
-      let r=rgb[0]+(deepRgb[0]-rgb[0])*sh;
-      let g=rgb[1]+(deepRgb[1]-rgb[1])*sh;
-      let b=rgb[2]+(deepRgb[2]-rgb[2])*sh;
+      const warp=fbm4(wx*1.25+ox,wy*2.25+oy,s+19)-.5;
+      // Variant 0: soft billowing cumulus plumes; Variant 1: elongated wind-combed cirrus bands.
+      const n1=fbm4(wx*(variant?1.15:1.58)+warp*.82+ox,wy*(variant?4.4:3.1)+warp*.38+oy,s+47);
+      const nCut=fbm4(wx*(variant?1.55:1.95)-warp*.55+ox+7.3,wy*(variant?3.2:2.6)+oy+4.1,s+137);
+      const nFine=fbm4(wx*(variant?2.5:3.0)+ox,wy*(variant?6.0:4.6)+oy,s+91);
+      // Smoothly merged billowing lobes with generous outer feathering so edges melt seamlessly into paper.
+      const d1=ellipseDist(nx,ny,variant?-.28:-.24,variant?-.20:-.06,.78,.56);
+      const d2=ellipseDist(nx,ny,variant?.32:.28,variant?.16:.10,.84,.50);
+      const d3=ellipseDist(nx,ny,variant?.04:-.02,variant?-.04:-.22,.66,.44);
+      const dist=smin(smin(d1,d2,.34),d3,.36);
+      const env=clamp(1.10-dist*.94)*smooth((1.42-Math.abs(nx))/.42)*smooth((1.38-Math.abs(ny))/.40);
+      // Gentle airy sky-gaps with wide wet-on-wet transition ramps (zero harsh blotch borders).
+      const gap=smooth((nCut-.48)/.32)*.34;
+      const mist=env+(n1-.47)*.74+(nFine-.50)*.18-gap;
+      const wisp=smooth((mist-.32)/.36);
+      const core=smooth((mist-.52)/.32);
+      const a=(wisp*.22+core*.24)*(.82+.22*smooth((.35-ny)/.90));
+      if(a<.006)continue;
+      const hi=smooth((.38-ny)/.92)*smooth((n1-.44)/.38)*.48;
+      const depth=core*.38;
+      let r=rgb[0]+(richRgb[0]-rgb[0])*depth;
+      let g=rgb[1]+(richRgb[1]-rgb[1])*depth;
+      let b=rgb[2]+(richRgb[2]-rgb[2])*depth;
       const o=(py*cw+px)*4;
       data[o]=Math.round(r+(sunlit[0]-r)*hi);
       data[o+1]=Math.round(g+(sunlit[1]-g)*hi);
@@ -364,8 +365,8 @@ class Currents{
           if(!a||!b)continue;
           layers=[this.layer(a,b,g.ink,.73),this.layer(b,a,g.ink,.73)];
         }
-        const baseRate=theme==='ink'?.22:theme==='white'?.165:.17;
-        const spread=theme==='ink'?.0010:theme==='white'?.00085:.0011;
+        const baseRate=theme==='ink'?.22:theme==='white'?.058:.17;
+        const spread=theme==='ink'?.0010:theme==='white'?.00028:.0011;
         row={
           layers,ink:g.ink,sig:sig(g.ink),theme,seed,
           style:(seed>>>15)%3,spin:(seed&1)?1:-1,
@@ -380,7 +381,7 @@ class Currents{
       row.group=g;
       const levelGain=[.94,1,.96,.72,.45][g.level];
       const gain=g.alpha*levelGain*(theme==='space'?(night?1:.66):theme==='white'?(night?1.18:1):1);
-      const op=theme==='white'?[.88,.76]:theme==='ink'?[.24,.17]:[.48,.37];
+      const op=theme==='white'?[.92,.86]:theme==='ink'?[.24,.17]:[.48,.37];
       row.baseOp=[op[0]*gain,op[1]*gain];
       row.layers[0].style.opacity=String(row.baseOp[0]);
       row.layers[1].style.opacity=String(row.baseOp[1]);
@@ -394,23 +395,25 @@ class Currents{
         const lw=layers[i].width||ribbonWidth,lh=layers[i].height||ribbonHeight;
         let a,b,c,d,left,top;
         if(theme==='white'){
-          // Seamless dual-phase unidirectional cloud-mist drift matched in vitality to ink & space:
-          // non-harmonic parallax layers ensure distinct wispy puffs & cirrus trails continually shift shape.
-          const u=strength>0?((time*rate*strength*(i?1.38:1)+phaseUnit+i*.43)%1+1)%1:(i?.66:.34);
-          const env=strength>0?Math.pow(Math.sin(u*Math.PI),.44):.76;
+          // Constant-luminance dual-phase cross-fade (sin²(πu) + sin²(π(u+0.5)) ≡ 1):
+          // zero-slope fade-in/fade-out eliminates abrupt popping or dark-light surging,
+          // while distinct cloud shapes & parallax travel keep the flow seamlessly alive.
+          const u=strength>0?((time*rate*strength+phaseUnit+i*.5)%1+1)%1:(i?.75:.25);
+          const s=Math.sin(u*Math.PI);
+          const env=strength>0?s*s:.5;
           layers[i].style.opacity=String(baseOp[i]*env);
-          const pitch=windAngle+(strength>0?.065*strength*Math.sin(time*.42+phase+i*2.1):0);
+          const pitch=windAngle+(strength>0?.040*strength*Math.sin(time*.18+phase+i*2.1):0);
           const cos=Math.cos(pitch),sin=Math.sin(pitch);
-          const stretch=1+(.28*(u-.5))+(i?.09:0);
-          const swell=1+.13*Math.sin(u*Math.PI)+(strength>0?.06*strength*Math.sin(time*.52+phase+i*1.7):0);
-          const shear=.20*(u-.5);
-          const sx=(i?3.48:3.72)*stretch;
-          const sy=(i?2.68:2.98)*swell;
+          const stretch=1+(.20*(u-.5))+(i?.08:0);
+          const swell=1+.09*s+(strength>0?.040*strength*Math.sin(time*.24+phase+i*1.7):0);
+          const shear=.14*(u-.5);
+          const sx=(i?3.48:3.68)*stretch;
+          const sy=(i?2.68:2.94)*swell;
           const w=sx/lw,h=sy/lh;
-          const travel=Math.min(315,g.rx*1.52)*(i?1.24:1);
+          const travel=Math.min(255,g.rx*1.26)*(i?1.16:1);
           const along=(u-.44)*travel;
-          const across=(i?-g.ry*.24:g.ry*.16)-Math.sin(u*Math.PI)*Math.min(30,g.ry*.20)
-            +(strength>0?Math.sin(time*.46+phase+i*1.9)*Math.min(18,g.ry*.12)*strength:0);
+          const across=(i?-g.ry*.18:g.ry*.13)-s*Math.min(22,g.ry*.15)
+            +(strength>0?Math.sin(time*.22+phase+i*1.9)*Math.min(12,g.ry*.08)*strength:0);
           const x=g.x+along*cos-across*sin;
           const y=g.y+along*sin+across*cos;
           a=g.rx*w*cos;b=g.ry*w*sin;c=g.rx*h*(cos*shear-sin);d=g.ry*h*(sin*shear+cos);
@@ -655,9 +658,9 @@ class Scene{
   group(c,x,y,rx,ry,ink,idx,alpha,level,mini,groupId){
     if(this.theme==='white'){
       const seed=indexOf(groupId||String(idx)),style=(seed>>>15)%3;
-      // Keep the static anchor light & airy (like ink's base wash) so the 3 moving parallax cloud layers
-      // carry the visual weight and make cloud motion unmistakably alive while keeping text crisp.
-      const exposure=(mini?.88:[.46,.44,.40,.34,.26][level])*(this.night?1.15:1);
+      // Keep the static anchor soft & continuous so the constant-luminance moving cloud layers
+      // blend seamlessly across it without dark-light pumping or hard blotches.
+      const exposure=(mini?.88:[.56,.54,.50,.42,.34][level])*(this.night?1.15:1);
       const stamp=this.cloudStamp(rx,ry,seed,style,ink,mini);
       // Pre-warm foreground drifting mist veil during base wash render so live frames allocate zero canvases.
       if(!mini)this.cloudVeil(seed,1,ink);
@@ -744,49 +747,50 @@ class Scene{
         const seed=indexOf(g.id);
         const veil=this.cloudVeils.get([seed,1,g.ink.toLowerCase(),night?1:0].join(':'));
         if(!veil)continue;
-        const rate=.195+rand(seed,9)*.045;
+        const rate=.066+rand(seed,9)*.015;
         const phaseUnit=rand(seed,11);
         const u=((t*rate*strength+phaseUnit)%1+1)%1;
-        const env=Math.pow(Math.sin(u*Math.PI),.50);
-        if(env<.03)continue;
-        const travel=Math.min(265,g.rx*1.32);
+        const s=Math.sin(u*Math.PI);
+        const env=s*s;
+        if(env<.015)continue;
+        const travel=Math.min(230,g.rx*1.15);
         const along=(u-.46)*travel;
-        const across=(Math.sin(u*Math.PI)*-.14+Math.sin(t*.46+seed*.01)*.08)*g.ry;
+        const across=(s*-.12+Math.sin(t*.22+seed*.01)*.06)*g.ry;
         const gx=g.x+along*cs-across*sn;
         const gy=g.y+along*sn+across*cs;
-        const stretch=1+.24*(u-.5);
-        const swell=1+.10*Math.sin(u*Math.PI);
+        const stretch=1+.18*(u-.5);
+        const swell=1+.08*s;
         c.save();
         c.translate(gx,gy);
         c.rotate(angle);
-        c.globalAlpha=clamp(g.alpha*(night?.46:.38)*env);
-        place(c,veil,0,0,g.rx*3.05*stretch,g.ry*2.38*swell);
+        c.globalAlpha=clamp(g.alpha*(night?.36:.28)*env);
+        place(c,veil,0,0,g.rx*2.98*stretch,g.ry*2.34*swell);
         c.restore();
       }
     }
-    // 2) Graceful downwind vapor ribbons sweeping steadily across the sky.
+    // 2) Graceful downwind vapor ribbons sweeping serenely across the sky.
     const baseColor=night?[176,220,214]:[92,134,122];
     c.lineCap='round';
-    const count=groups?5:3;
+    const count=groups?4:3;
     for(let i=0;i<count;i++){
       const seed=indexOf('vw:'+i);
-      const period=12.5+rand(seed,1)*5.5;
-      const u=((t*Math.min(1.4,strength)+rand(seed,2)*period)%period)/period;
+      const period=20+rand(seed,1)*7;
+      const u=((t*Math.min(1.3,strength)+rand(seed,2)*period)%period)/period;
       const env=Math.sin(u*Math.PI);
       if(env<.04)continue;
       const span=W+420;
       const dist=(u-.5)*span;
-      const lane=(((H*(.14+.19*i+rand(seed,3)*.08)-(cam?.y||0)*.06)%H)+H)%H;
+      const lane=(((H*(.16+.21*i+rand(seed,3)*.08)-(cam?.y||0)*.06)%H)+H)%H;
       const cx=W*.5+dist*cs;
       const cy=lane+dist*sn*.3;
-      const len=240+rand(seed,4)*190;
-      const amp=9+rand(seed,5)*8;
-      const tint=groups&&groups.length?mixRgb(baseColor,hexRgb(groups[i%groups.length].ink),.42):baseColor;
-      const a=(night?.22:.19)*Math.pow(env,1.35);
-      const wave=t*.52+i*2.1;
+      const len=240+rand(seed,4)*180;
+      const amp=8+rand(seed,5)*7;
+      const tint=groups&&groups.length?mixRgb(baseColor,hexRgb(groups[i%groups.length].ink),.40):baseColor;
+      const a=(night?.18:.15)*Math.pow(env,1.45);
+      const wave=t*.28+i*2.1;
       // Soft misty halo + crisp delicate silk core
-      this.drawVaporWisp(c,cx,cy,len,amp,angle,wave,tint,a*.30,5.2+rand(seed,6)*2.2);
-      this.drawVaporWisp(c,cx,cy,len,amp,angle,wave,tint,a,1.35+rand(seed,6)*.55);
+      this.drawVaporWisp(c,cx,cy,len,amp,angle,wave,tint,a*.28,4.8+rand(seed,6)*2.0);
+      this.drawVaporWisp(c,cx,cy,len,amp,angle,wave,tint,a,1.25+rand(seed,6)*.45);
     }
     c.restore();
   }
@@ -1079,20 +1083,21 @@ class Scene{
         for(let i=0;i<Math.min(meta.groups.length,6);i++){
           const g=meta.groups[i];
           const phaseUnit=rand(g.seed,8);
-          const rate=.165+rand(g.seed,9)*.04;
+          const rate=.076+rand(g.seed,9)*.018;
           for(let layer=0;layer<2;layer++){
-            const u=((t*rate*strength*(1+.16*layer)+phaseUnit+layer*.5)%1+1)%1;
-            const env=Math.pow(Math.sin(u*Math.PI),.52);
-            if(env<.04)continue;
+            const u=((t*rate*strength+phaseUnit+layer*.5)%1+1)%1;
+            const s=Math.sin(u*Math.PI);
+            const env=s*s;
+            if(env<.02)continue;
             const veil=this.cloudVeil(g.seed,layer,g.ink);
-            const travel=Math.min(62,g.rx*1.10);
+            const travel=Math.min(54,g.rx*.98);
             const along=(u-.44)*travel;
-            const across=(layer?-g.ry*.14:g.ry*.08)-Math.sin(u*Math.PI)*4;
+            const across=(layer?-g.ry*.14:g.ry*.08)-s*4;
             c.save();
             c.translate(g.x+along*cs-across*sn,g.y+along*sn+across*cs);
             c.rotate(windAng);
-            c.globalAlpha=clamp(.88*env*hBoost);
-            place(c,veil,0,0,g.rx*(2.82+.28*(u-.5)),g.ry*2.38);
+            c.globalAlpha=clamp(.92*env*hBoost);
+            place(c,veil,0,0,g.rx*(2.82+.24*(u-.5)),g.ry*2.38);
             c.restore();
           }
         }
@@ -1112,14 +1117,14 @@ class Scene{
       // 3) Slender cloud-vapor wisps drifting downwind across the thumbnail.
       c.lineCap='round';
       const baseRgb=meta.groups.length?hexRgb(meta.groups[0].ink):(night?[176,220,214]:[92,134,122]);
-      for(let i=0;i<3;i++){
+      for(let i=0;i<2;i++){
         const s=meta.seed^(i*9973);
-        const per=7.2+rand(s,1)*3.6;
+        const per=12.5+rand(s,1)*5.0;
         const u=((t*strength+rand(s,2)*per)%per)/per;
         const env=Math.sin(u*Math.PI);
         if(env<.05)continue;
-        const cx=w*(.10+.80*u),cy=h*(.22+.28*i);
-        this.drawVaporWisp(c,cx,cy,86+rand(s,3)*38,5,-.08,t*.68+i*2.2,baseRgb,(night?.25:.22)*Math.pow(env,1.3)*hBoost,1.15);
+        const cx=w*(.10+.80*u),cy=h*(.28+.38*i);
+        this.drawVaporWisp(c,cx,cy,82+rand(s,3)*34,4.5,-.08,t*.36+i*2.2,baseRgb,(night?.20:.17)*Math.pow(env,1.35)*hBoost,1.05);
       }
     }else if(this.theme==='ink'){
       // Slow, peaceful wet-ink wash breathing + calm ink beads inside each miniature card.
