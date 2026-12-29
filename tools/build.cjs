@@ -1,7 +1,7 @@
 'use strict';
 const fs=require('node:fs'),path=require('node:path'),vm=require('node:vm');
 const root=path.resolve(__dirname,'..'), out=path.join(root,'dist');
-const entry=["space","flow","model","appearance","sound","render","screen","recovery","transfer","codec","legacy","desktop"];
+const entry=["space","welcome","flow","model","appearance","sound","render","screen","recovery","transfer","codec","legacy","desktop"];
 // Embed only the PCM payload. Both desktop and single-file preview use the
 // same offline bank, without file fetches or extra WebView permissions.
 function audioBank(){

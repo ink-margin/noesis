@@ -97,12 +97,12 @@ test('12 nature cues and six independent stereo loops have bounded levels and ma
 test('the self-contained preview opens silently and plays all four actions in every theme without changing appearance',async()=>{
   const dev=device(),html=preview(),js=html.split('<script>')[1].split('</script>')[0];
   const h=await mount(null,1440,900,false,new vm.Script(js),dev.api),pane=h.all.shade;
-  assert.equal(dev.contexts.length,0);assert.equal(h.all.body.dataset.theme,'space');
+  assert.equal(dev.contexts.length,0);assert.equal(h.all.body.dataset.theme,'white');
   const tabs=byClass(pane,'lookTab'),actions=byClass(pane,'soundSample');
   assert.equal(tabs.length,3);assert.equal(actions.length,4);
   for(const t of tabs){
     click(t);assert.equal(t['aria-pressed'],'true');
-    assert.equal(h.all.body.dataset.theme,'space');
+    assert.equal(h.all.body.dataset.theme,'white');
     for(const [j,b] of actions.entries()){
       click(b);await wait();
       checkVoice(dev.played.at(-1),t.dataset.look+'-'+['tap','write','link','travel'][j]);

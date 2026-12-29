@@ -10370,3 +10370,16 @@ PackageDownloadLocation: git://github.com/tauri-apps/wry
 PackageDownloadLocation: git+https://github.com/tauri-apps/wry.git
 PackageDownloadLocation: git+ssh://github.com/tauri-apps/wry.git
 Creator: Person: Daniel Thompson-Yvetot
+
+
+------------------------------------------------------------
+Theme Soundscape Audio Assets (src/sounds/*.wav)
+
+Ambient nature beds are derived from verified Public Domain field recordings
+via Internet Archive (Radio Aporee Maps Archive, Public Domain Mark 1.0),
+combined with original offline physical/acoustic synthesis, mastered to 24 kHz PCM WAV:
+
+- aporee_64964_75029: Derwentwater, UK - wind in trees (Public Domain Mark 1.0)
+- aporee_37709_43165: Portugal - Poplar leaves in the wind (Public Domain Mark 1.0)
+- aporee_71303_83180: Barcelona, Spain - Light rain (lossless FLAC, Public Domain Mark 1.0)
+- aporee_74663_87365: London, UK - Rain spattering on the skylight (Public Domain Mark 1.0)

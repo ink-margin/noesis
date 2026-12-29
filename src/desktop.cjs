@@ -1,5 +1,6 @@
 'use strict';
 const S = require('./space.cjs'),
+  welcome = require('./welcome.cjs'),
   transfer = require('./transfer.cjs'),
   codec = require('./codec.cjs'),
   importCopy = require('./legacy.cjs');
@@ -239,7 +240,7 @@ const app = {
     pageKey = 'noesis:desktop:page:' + root;
     const empty = !Object.keys(x.disk.files).length;
     let db;
-    try { db = empty ? S.blank() : codec.decode(x.disk.files); }
+    try { db = empty ? (x.first ? welcome() : S.blank()) : codec.decode(x.disk.files); }
     catch(e){broken=x.disk.files;installClose();e.canRescue=true;throw e}
     viewsKey='noesis:views:9:'+root; prefsKey='noesis:prefs:9:'+root;
     if (empty) dirty=S.clone(db);
@@ -256,7 +257,7 @@ const app = {
       sound:localRead('noesis:sound:1'),
       draft: localRead(draftKey),
       status: '本地工作区',
-      note: empty ? '本地工作区 · 右上角「更多」可打开或切换文件夹' : '',
+      note: empty ? (x.first ? '已载入上手引导 · 熟悉后可新建页面或直接清空' : '本地工作区 · 右上角「更多」可打开或切换文件夹') : '',
     };
   },
   save(d,page,immediate=false){

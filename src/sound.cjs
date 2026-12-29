@@ -5,8 +5,8 @@ const cues={tap:'点选',write:'收笔',link:'关联',travel:'漫游'};
 const movement={move:'移动群落',reshape:'拖动节点'};
 const labels={
   white:{ambient:'林间风声',tap:'叶尖',write:'拂叶',link:'枝叶',travel:'林风',move:'松涛',reshape:'叶响'},
-  ink:{ambient:'檐下细雨',tap:'雨滴',write:'落雨',link:'滴答',travel:'庭雨',move:'远雨',reshape:'檐滴'},
-  space:{ambient:'浅滩潮水',tap:'水珠',write:'波纹',link:'涟漪',travel:'潮汐',move:'远潮',reshape:'细浪'}
+  ink:{ambient:'雨斋笔墨',tap:'墨滴',write:'落笔',link:'连笔',travel:'翻卷',move:'远雨',reshape:'檐滴'},
+  space:{ambient:'深空星鸣',tap:'星闪',write:'落星',link:'星轨',travel:'跃迁',move:'星云',reshape:'星尘'}
 };
 const detailMix={white:.74,ink:.69,space:.63};
 const stereo=id=>id.endsWith('-bed')||id.endsWith('-detail');

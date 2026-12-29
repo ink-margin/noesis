@@ -120,8 +120,13 @@ jobs:
           WORK=$(mktemp -d)
           ICONSET="$WORK/Noesis.iconset"
           mkdir -p "$ICONSET"
-          if qlmanage -t -s 1024 -o "$WORK" src-tauri/icons/noesis.svg >/dev/null 2>&1 && [ -f "$WORK/noesis.svg.png" ]; then
+          SRC_PNG=""
+          if node -e 'const s=require("fs").readFileSync("src-tauri/icons/noesis.svg","utf8"),m=s.match(/data:image\/png;base64,([^"]+)/);if(!m)process.exit(1);require("fs").writeFileSync(process.argv[1],Buffer.from(m[1],"base64"))' "$WORK/noesis.png" 2>/dev/null; then
+            SRC_PNG="$WORK/noesis.png"
+          elif qlmanage -t -s 1024 -o "$WORK" src-tauri/icons/noesis.svg >/dev/null 2>&1 && [ -f "$WORK/noesis.svg.png" ]; then
             SRC_PNG="$WORK/noesis.svg.png"
+          fi
+          if [ -n "$SRC_PNG" ] && [ -f "$SRC_PNG" ]; then
             for sz in 16 32 128 256 512; do
               sips -z $sz $sz "$SRC_PNG" --out "$ICONSET/icon_${sz}x${sz}.png" >/dev/null
               dbl=$((sz * 2))
@@ -148,7 +153,7 @@ jobs:
           cp -R "$APP_PATH" dmg-staging/Noesis.app
           ln -s /Applications dmg-staging/Applications
           DMG_PATH="release-mac-out/Noesis-${VERSION}-macOS-${{ matrix.arch_label }}.dmg"
-          hdiutil create -volname "Noesis ${VERSION}" -srcfolder dmg-staging -ov -format UDZO "$DMG_PATH"
+          hdiutil create -volname "Noesis" -srcfolder dmg-staging -ov -format UDZO "$DMG_PATH"
           ls -lh "$DMG_PATH"
 
       - uses: actions/upload-artifact@v4

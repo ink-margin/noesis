@@ -1,9 +1,9 @@
 'use strict';
 // Local visual preferences. User font names are quoted and restricted to a single family.
 const themes={
-  white:{name:'素白',note:'轻盈留白',bg:'#fbfbf8',font:''},
+  white:{name:'淡彩云雾',note:'留白 · 清风',bg:'#fbfbf8',font:''},
   ink:{name:'宣纸洇墨',note:'纸纤维 · 湿墨',bg:'#f6f2e7',font:'"Source Han Serif SC","Noto Serif CJK SC","Songti SC","SimSun",serif'},
-  space:{name:'太空星云',note:'星团 · 恒星',bg:'#060a12',font:'Inter,"Segoe UI","Microsoft YaHei UI","PingFang SC",sans-serif'}
+  space:{name:'深空星云',note:'星团 · 星轨',bg:'#060a12',font:'Inter,"Segoe UI","Microsoft YaHei UI","PingFang SC",sans-serif'}
 };
 const limit=(v,a,b,d)=>Number.isFinite(v)?Math.max(a,Math.min(b,Math.round(v))):d;
 function fontName(name){
@@ -27,13 +27,21 @@ function accent(c,style){
   if(dark(style.bg))return tint(c,.42);
   return style.theme==='ink'?tint(c,-.28):c;
 }
+const serifFaces=new Set([
+  '宋体','新宋体','楷体','仿宋','隶书','华文宋体','华文楷体','华文仿宋','华文中宋',
+  '思源宋体','source han serif sc','noto serif sc','songti sc','kaiti sc','stsong','stkaiti',
+  '霞鹜文楷','lxgw wenkai','方正书宋',
+  'times new roman','georgia','garamond','palatino linotype','palatino','cambria','baskerville',
+  'book antiqua','didot','hoefler text','constantia'
+]);
 function apply(body,p){
   const t=themes[p.theme],night=dark(p.bg);
   body.dataset.theme=p.theme;body.dataset.tone=night?'night':'day';
   const v=(name,value)=>body.style.setProperty('--'+name,String(value));
   v('paper',p.bg);v('frost',p.glass/100);v('type-alpha',p.opacity/100);
   v('font-base',p.size+'px');v('font-detail',Math.round(p.size*.875)+'px');
-  const face=p.font?'"'+p.font+'",'+(t.font||'var(--ui)'):t.font;
+  const fallback=t.font||(p.font&&serifFaces.has(p.font.toLowerCase())?themes.ink.font:'var(--ui)');
+  const face=p.font?'"'+p.font+'",'+fallback:t.font;
   v('serif',face);v('motion',p.motion/100);
   v('reading-size',(p.size+3)+'px');v('editor-size',(p.size+2)+'px');
   v('family-title',face||'var(--ui)');

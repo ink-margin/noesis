@@ -8,12 +8,13 @@ test('self-contained preview embeds every art asset and boots cleanly without st
   assert.equal((html.match(/data:image\/webp;base64,/g)||[]).length,16);
   for(const file of fs.readdirSync(path.join(base,'src','art')))assert.ok(html.includes(fs.readFileSync(path.join(base,'src','art',file),'base64')));
   const h=await mount(null,1440,900,true,new vm.Script(js));h.tick();
-  assert.equal(h.all.body.dataset.theme,'space');
-  assert.equal(h.all.nodes.children.filter(el=>el.dataset.g).length,0);
+  assert.equal(h.all.body.dataset.theme,'white');
+  assert.equal(h.all.nodes.children.filter(el=>el.dataset.g).length,3);
+  assert.match(h.all.nodes.textContent,/欢迎来到 Noesis/);
   assert.match(h.all.bottom.textContent,/离线预览/);
   assert.equal(h.all.toast.textContent,'');
 });
-test('first launch starts with a clean blank workspace and no bundled examples',async()=>{
+test('first launch seeds the single-page interactive welcome guide in white theme while custom empty workspaces stay blank',async()=>{
   const events=[],disk={revision:'rev0',files:{}};
   const localStorage={getItem:()=>null,setItem(){},removeItem(){}};
   const invoke=async(cmd,args)=>{
@@ -25,11 +26,28 @@ test('first launch starts with a clean blank workspace and no bundled examples',
     throw Error('Unexpected native command '+cmd);
   };
   const h=await mount(null,1440,900,true,new vm.Script(pack()),{localStorage,__TAURI__:{core:{invoke}}});
-  h.tick();await h.env.noesisClose();
+  h.tick();assert.equal(h.all.body.dataset.theme,'white');
+  await h.env.noesisClose();
   const saved=codec.decode(disk.files);
   assert.equal(saved.pages.length,1);
-  assert.equal(Object.keys(saved.thoughts).length,0);
-  assert.equal(saved.groups.length,0);
+  assert.equal(saved.pages[0].title,'欢迎来到 Noesis');
+  assert.equal(Object.keys(saved.thoughts).length,10);
+  assert.equal(saved.groups.length,3);
+  assert.equal(saved.bookmarks.length,2);
+  // A user-selected empty folder (first:false) opens cleanly blank without seeding the guide.
+  const blankDisk={revision:'rev0',files:{}};
+  const h2=await mount(null,1440,900,true,new vm.Script(pack()),{localStorage,__TAURI__:{core:{invoke:async(cmd,args)=>{
+    if(cmd==='open_space')return {path:'custom',disk:blankDisk,first:false,platform:'windows'};
+    if(cmd==='save_space'){Object.assign(blankDisk.files,args.files);return 'rev1'}
+    if(cmd==='finish_close')return;
+    if(cmd==='frame_action')return false;
+    throw Error('Unexpected native command '+cmd);
+  }}}});
+  h2.tick();await h2.env.noesisClose();
+  const emptySaved=codec.decode(blankDisk.files);
+  assert.equal(emptySaved.pages.length,1);
+  assert.equal(Object.keys(emptySaved.thoughts).length,0);
+  assert.equal(emptySaved.groups.length,0);
 });
 test('unmodified desktop entry restores cached space settings, bootstraps existing notes and closes cleanly',async()=>{
   const events=[],disk={revision:'rev0',files:codec.encode(sample())};

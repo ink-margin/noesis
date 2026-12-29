@@ -1,14 +1,244 @@
 'use strict';
 const A=require('./appearance.cjs');
+const skyClouds={cloud:'art/cloud.webp',ember:'art/ember.webp',veil:'art/veil.webp'};
 const files={
   ink:{paper:'art/xuan.webp',wash:'art/wash.webp',tide:'art/tide.webp',drop:'art/drop.webp'},
-  space:{sky:'art/sky.webp',cloud:'art/cloud.webp',ember:'art/ember.webp',veil:'art/veil.webp',galaxies:'art/galaxies.webp',stellar:'art/stellar.webp',suns:'art/suns.webp'}
+  space:{sky:'art/sky.webp',...skyClouds,galaxies:'art/galaxies.webp',stellar:'art/stellar.webp',suns:'art/suns.webp'}
 };
+const tau=Math.PI*2;
 const clamp=x=>Math.min(1,Math.max(0,x)),smooth=x=>{x=clamp(x);return x*x*(3-2*x)};
 function indexOf(key){
   let n=2166136261;
   for(let j=0;j<key.length;j++)n=Math.imul(n^key.charCodeAt(j),16777619);
   return (n^(n>>>16))>>>0;
+}
+function rand(seed,salt=0){
+  let n=Math.imul(seed^Math.imul((salt|0)+1,2654435761),1597334677);
+  n=Math.imul(n^(n>>>15),2246822519);
+  return ((n^(n>>>13))>>>0)/4294967296;
+}
+function hexRgb(hex){
+  if(typeof hex!=='string')return [84,136,120];
+  const m=hex.match(/^#?([0-9a-f]{6})$/i);
+  if(!m)return [84,136,120];
+  const n=parseInt(m[1],16);
+  return [(n>>16)&255,(n>>8)&255,n&255];
+}
+function mixRgb(rgb,target,f){
+  return rgb.map((v,i)=>Math.round(v+(target[i]-v)*f));
+}
+function rgba(rgb,a){
+  return 'rgba('+rgb[0]+','+rgb[1]+','+rgb[2]+','+clamp(a).toFixed(3)+')';
+}
+// Fast deterministic 2D value noise & 4-octave fractal Brownian motion (fBm)
+// for organic pastel watercolor cloud & wind-combed mist textures.
+function h2(ix,iy,seed){
+  let n=Math.imul(ix,374761393)+Math.imul(iy,668265263)+Math.imul(seed,1442695041);
+  n=Math.imul(n^(n>>>13),1274126177);
+  return ((n^(n>>>16))>>>0)/4294967296;
+}
+function vnoise(x,y,seed){
+  const ix=Math.floor(x),iy=Math.floor(y);
+  const fx=x-ix,fy=y-iy;
+  const u=fx*fx*(3-2*fx),v=fy*fy*(3-2*fy);
+  const a=h2(ix,iy,seed),b=h2(ix+1,iy,seed),c=h2(ix,iy+1,seed),d=h2(ix+1,iy+1,seed);
+  return a+(b-a)*u+(c-a)*v+(a-b-c+d)*u*v;
+}
+function fbm4(x,y,seed){
+  let sum=0,amp=.52,freq=1;
+  for(let o=0;o<4;o++){
+    sum+=amp*vnoise(x*freq,y*freq,seed+o*97);
+    freq*=2.04;amp*=.50;
+  }
+  return sum;
+}
+function smin(a,b,k){
+  const h=Math.max(k-Math.abs(a-b),0)/k;
+  return Math.min(a,b)-h*h*k*.25;
+}
+function ellipseDist(x,y,cx,cy,rx,ry){
+  const dx=(x-cx)/rx,dy=(y-cy)/ry;
+  return Math.sqrt(dx*dx+dy*dy);
+}
+// Three distinct daytime pastel watercolor cloud archetypes sharing one prevailing breeze:
+//   0: 轻积云 (Light cumulus — fuller sunlit upwind crown, billowing organic domes, soft base)
+//   1: 顺风卷云/丝云 (Wind-swept cirrus — sleek combed downwind silk cloud tails)
+//   2: 山岚薄云带 (Twin-layered valley mist — two staggered horizontal cloud bands)
+function buildWatercolorCloud(rx,ry,seed,style,ink,night,mini){
+  const ratio=rx/Math.max(40,ry);
+  const maxSide=mini?156:256;
+  const cw=ratio>=1?maxSide:Math.max(mini?104:156,Math.round(maxSide*Math.max(.62,ratio)));
+  const ch=ratio<=1?maxSide:Math.max(mini?96:144,Math.round(maxSide/Math.min(1.85,ratio)));
+  const out=surface(cw,ch);
+  const img=out.createImageData?.(cw,ch);
+  const base=hexRgb(ink);
+  const bodyRgb=night?mixRgb(base,[224,242,255],.38):mixRgb(base,[255,255,253],.14);
+  const rimRgb=night?mixRgb(base,[244,251,255],.65):mixRgb(base,[16,42,46],.10);
+  const shadeRgb=night?mixRgb(base,[164,196,228],.28):mixRgb(base,[48,68,82],.14);
+  const sunlit=night?[232,246,255]:[255,255,253];
+  // Safe fallback for minimal headless test mocks without ImageData.
+  if(!img||!img.data){
+    const gr=out.createRadialGradient(cw*.5,ch*.48,cw*.05,cw*.5,ch*.48,cw*.44);
+    if(gr){
+      gr.addColorStop(0,rgba(bodyRgb,.26));gr.addColorStop(.65,rgba(bodyRgb,.12));gr.addColorStop(1,rgba(bodyRgb,0));
+      out.fillStyle=gr;out.fillRect(0,0,cw,ch);
+    }
+    return {canvas:out.canvas,w:rx*3.04,h:ry*2.96,rx};
+  }
+  const ox=rand(seed,1)*23,oy=rand(seed,2)*23;
+  const j1=(rand(seed,3)-.5)*.16,j2=(rand(seed,4)-.5)*.14,j3=(rand(seed,5)-.5)*.16;
+  const density=new Float32Array(cw*ch);
+  const maskX=1.48,maskY=1.42;
+  // Pass 1: evaluate continuous wind-sculpted cloud density field.
+  for(let py=0;py<ch;py++){
+    const ny=(py/(ch-1)*2-1)*maskY;
+    for(let px=0;px<cw;px++){
+      const nx=(px/(cw-1)*2-1)*maskX;
+      // Gentle shared breeze tilt (left-to-right, slight upward lift).
+      const wx=nx+ny*.14,wy=ny-nx*.065;
+      const warp=fbm4(wx*1.35+ox,wy*1.85+oy,seed+17)-.5;
+      let macro,n,d;
+      if(style===0){
+        // Style 0: 轻积云 — fuller sunlit upwind crown, lush billows, generous base cradling lower thoughts.
+        const d1=ellipseDist(nx,ny,-.28+j1,-.16+j2*.5,.66,.62);
+        const d2=ellipseDist(nx,ny,.24+j3,-.10-j2*.4,.58,.54);
+        const d3=ellipseDist(nx,ny,-.56+j1*.5,.18,.52,.48);
+        const d4=ellipseDist(nx,ny,.62+j3*.5,.12,.54,.42);
+        const dBase=ellipseDist(nx,ny,-.02,.32,.96,.58);
+        let dist=smin(smin(d1,d2,.36),smin(d3,d4,.34),.38);
+        dist=smin(dist,dBase,.40);
+        macro=clamp(1.18-dist*.90);
+        n=fbm4(wx*2.15+warp*.62+ox,wy*2.55+warp*.42+oy,seed+53);
+        const wispGain=.46+.24*smooth((nx+.15)/1.2);
+        d=macro+(n-.49)*wispGain;
+      }else if(style===1){
+        // Style 1: 顺风卷云/丝云 — fuller upwind head & lower-right silk body cradling edge thoughts, tapering into sleek combed tails.
+        const curve=-.09*nx+.08*Math.sin(nx*2.2+j1*4);
+        const dHead=ellipseDist(nx,ny,-.34+j1*.5,-.08+curve,.68,.58);
+        const dTail1=ellipseDist(nx,ny,.34,-.18+curve,.86,.34);
+        const dTail2=ellipseDist(nx,ny,.24,.34+curve*.6,.86,.50);
+        const dMid=ellipseDist(nx,ny,.02,.08+curve,.88,.56);
+        const dist=smin(smin(dHead,dMid,.38),smin(dTail1,dTail2,.38),.40);
+        macro=clamp(1.17-dist*.89);
+        // Strongly wind-stretched anisotropic fBm for real combed silk-cirrus texture.
+        n=fbm4(wx*1.12+warp*.70+ox,wy*3.85+warp*.34+oy,seed+71);
+        const nFine=fbm4(wx*2.3+ox,wy*5.4+oy,seed+131);
+        d=macro+(n-.48)*.54+(nFine-.50)*.18*smooth((nx+.2)/1.1);
+      }else{
+        // Style 2: 山岚薄云带 — rolling sunlit mist crests above a wide stratified valley mist apron (no flat bar edge).
+        const wave=.08*Math.sin(nx*2.5+j2*5);
+        const dP1=ellipseDist(nx,ny,-.46+j1*.4,-.26+wave,.62,.42);
+        const dP2=ellipseDist(nx,ny,.06+j3*.4,-.32-wave*.5,.68,.46);
+        const dP3=ellipseDist(nx,ny,.56,-.20+wave*.7,.58,.40);
+        const dLower=ellipseDist(nx,ny,.12,.26-wave*.5,1.08,.48);
+        const dBridge=ellipseDist(nx,ny,-.02,.04,.84,.46);
+        let dist=smin(smin(dP1,dP2,.34),dP3,.34);
+        dist=smin(smin(dist,dLower,.34),dBridge,.48);
+        macro=clamp(1.16-dist*.90);
+        n=fbm4(wx*1.28+warp*.60+ox,wy*3.05+warp*.38+oy,seed+89);
+        d=macro+(n-.49)*.52;
+      }
+      // Smooth outer guard so cloud vapor NEVER clips against the stamp canvas border.
+      const guardX=smooth((maskX-Math.abs(nx))/.30);
+      const guardY=smooth((maskY-Math.abs(ny))/.28);
+      density[py*cw+px]=d*guardX*guardY;
+    }
+  }
+  // Pass 2: shade 3 layered watercolor densities + directional sunlit top lighting + 上实下虚 / 迎风清、背风化 edge!
+  const data=img.data;
+  for(let py=0;py<ch;py++){
+    const ny=(py/(ch-1)*2-1)*maskY;
+    const py2=Math.min(ch-1,py+3);
+    for(let px=0;px<cw;px++){
+      const idx=py*cw+px;
+      const d=density[idx];
+      if(d<.16)continue;
+      const nx=(px/(cw-1)*2-1)*maskX;
+      // 上实下虚 / 迎风清、背风化:
+      // Upwind & upper cloud crests get a crisp, clear yet watercolor-soft edge (edgeW ~0.06);
+      // Downwind tails & bottom cloud bases feather softly into white paper (edgeW ~0.30).
+      const topClear=smooth((.38-ny)/.88);
+      const windwardClear=smooth((.58-nx)/1.18);
+      const clarity=topClear*(.45+.55*windwardClear);
+      const edgeW=.058+.23*(1-clarity);
+      // 3 layered translucent watercolor depths ("云头厚、云尾薄" + 内部明暗层叠):
+      const aVeil=smooth((d-(.34-edgeW*.45))/(edgeW*1.38));
+      const aBody=smooth((d-(.47-edgeW*.25))/(edgeW*.95));
+      const aHead=smooth((d-.59)/(.13+.10*(1-clarity)))*smooth((.48-nx)/1.05);
+      // Soft feathering fade along the very underside so the cloud rests weightlessly on paper
+      // while still cradling edge notes softly.
+      const bottomDissolve=1-.42*smooth((ny-.56)/.76);
+      // Pure pastel watercolor edge-bloom right along the crisp upper/windward crest.
+      const rimBand=aVeil*(1-aBody*.82)*clarity;
+      // Fake-3D sunlit billow slope: brighter when facing upper-left sunlight, softer pastel belly underneath.
+      const px2=Math.min(cw-1,px+2);
+      const slope=clamp(((d-density[py2*cw+px2])*5.2+.5));
+      const sunFactor=smooth((slope-.42)/.58)*(.35+.65*topClear);
+      const shadowFactor=smooth((.52-slope)/.52)*(1-topClear*.45)*aBody;
+      // Compose watercolor RGB.
+      let r=bodyRgb[0],g=bodyRgb[1],b=bodyRgb[2];
+      // Bright sunlit cloud crown glow (luminous daylight watercolor).
+      const sMix=sunFactor*(.30+.34*aHead);
+      r+=(sunlit[0]-r)*sMix;g+=(sunlit[1]-g)*sMix;b+=(sunlit[2]-b)*sMix;
+      // Soft lower-belly pastel depth.
+      const shMix=shadowFactor*.26;
+      r+=(shadeRgb[0]-r)*shMix;g+=(shadeRgb[1]-g)*shMix;b+=(shadeRgb[2]-b)*shMix;
+      // Delicate pure-pastel watercolor edge-bloom along crisp upper/windward rim.
+      const rmMix=rimBand*.36;
+      r+=(rimRgb[0]-r)*rmMix;g+=(rimRgb[1]-g)*rmMix;b+=(rimRgb[2]-b)*rmMix;
+      // Layered airy opacity (crisp enough to read boundaries clearly, airy enough to keep text razor-sharp).
+      const a=(aVeil*.145+aBody*.195+aHead*.135+rimBand*.095)*bottomDissolve*(mini?1.22:1);
+      const o=idx*4;
+      data[o]=Math.round(r);data[o+1]=Math.round(g);data[o+2]=Math.round(b);
+      data[o+3]=Math.round(clamp(a)*255);
+    }
+  }
+  out.putImageData(img,0,0);
+  // World footprint matches normalized maskX / maskY with generous margin around edge thoughts.
+  return {canvas:out.canvas,w:rx*3.04,h:ry*2.96,rx};
+}
+// Wind-combed sheer cloud-mist veil (for unidirectional downwind drift in Currents & Tab thumbnails).
+// Features genuine wind-stretched wispy vapor fibers with NO hard outlines.
+function buildCloudVeil(seed,variant,ink,night,mini=false){
+  const cw=mini?132:212,ch=mini?92:148;
+  const out=surface(cw,ch);
+  const img=out.createImageData?.(cw,ch);
+  const base=hexRgb(ink);
+  const rgb=night?mixRgb(base,[228,244,255],.44):mixRgb(base,[255,255,252],.18);
+  const sunlit=night?[236,248,255]:[255,255,252];
+  if(!img||!img.data){
+    out.fillStyle=ink;
+    return out.canvas;
+  }
+  const s=seed^Math.imul(variant+1,1103515245);
+  const ox=rand(s,1)*31,oy=rand(s,2)*31;
+  const data=img.data;
+  for(let py=0;py<ch;py++){
+    const ny=(py/(ch-1)*2-1)*1.32;
+    for(let px=0;px<cw;px++){
+      const nx=(px/(cw-1)*2-1)*1.38;
+      // Strongly wind-combed silk mist coordinates (flowing left -> right, slight upward lift).
+      const wx=nx+ny*.16,wy=ny-nx*.08;
+      const warp=fbm4(wx*1.1+ox,wy*2.2+oy,s+19)-.5;
+      const n1=fbm4(wx*1.18+warp*.72+ox,wy*3.65+warp*.34+oy,s+47);
+      const n2=fbm4(wx*2.2+ox,wy*5.1+oy,s+91);
+      // Asymmetric drifting cloud-wisp envelope: fuller mid-upwind, feathered wispy tail downwind.
+      const dist=ellipseDist(nx,ny,-.06,variant?-.08:.06,1.06,.78);
+      const env=clamp(1.12-dist*.96)*smooth((1.38-Math.abs(nx))/.34)*smooth((1.32-Math.abs(ny))/.32);
+      const mist=env+(n1-.48)*.58+(n2-.50)*.18;
+      const a=smooth((mist-.44)/.34)*(.30+.14*smooth((.3-ny)/.8));
+      if(a<.008)continue;
+      const hi=smooth((.25-ny)/.9)*smooth((n1-.46)/.40)*.48;
+      const o=(py*cw+px)*4;
+      data[o]=Math.round(rgb[0]+(sunlit[0]-rgb[0])*hi);
+      data[o+1]=Math.round(rgb[1]+(sunlit[1]-rgb[1])*hi);
+      data[o+2]=Math.round(rgb[2]+(sunlit[2]-rgb[2])*hi);
+      data[o+3]=Math.round(clamp(a)*255);
+    }
+  }
+  out.putImageData(img,0,0);
+  out.fillStyle=ink;
+  return out.canvas;
 }
 // Viewing scale is supplied by the same hysteretic band selector used for text.
 // Keep the star's temperature and position independent of focus and frame rate.
@@ -43,15 +273,15 @@ function place(c,im,x,y,w,h=w){
   if(im)c.drawImage(im,x-w/2,y-h/2,w,h);
 }
 function washColor(ink,night,pigment=.28){
-  const rgb=ink.slice(1).match(/../g).map(n=>parseInt(n,16));
+  const rgb=hexRgb(ink);
   const base=night?[231,223,205]:[22,28,30];
   return 'rgb('+base.map((v,j)=>Math.round((1-pigment)*v+pigment*rgb[j])).join(',')+')';
 }
 const cloudKeys=['cloud','ember','veil'];
+const starPalette=[[226,239,255],[255,244,224],[182,216,255],[255,213,174],[228,214,255],[198,242,248]];
 const ribbonWidth=360,ribbonHeight=264;
 // The detailed exposure and the quiet areas under labels stay on the cached
-// page. Two smaller translucent dust masks slide past each other behind it.
-// Only their transforms change at rest. No timer, animated opacity or readback.
+// page. Two smaller translucent dust/cloud-mist layers slide behind it on the GPU.
 class Currents{
   constructor(root){
     this.root=root;
@@ -69,23 +299,33 @@ class Currents{
     this.add('/sky/cool',x+.83*w,y+.18*h,.19*w,.21*h,'#84bcf3',.45,2);
     this.add('/sky/warm',x+.19*w,y+.73*h,.18*w,.18*h,'#d17d77',.41,2);
   }
-  layer(image,dust,ink){
+  layer(image,dust,ink,cut=.73){
     const w=ribbonWidth,h=ribbonHeight,c=surface(w,h);
     c.drawImage(image,0,0,w,h);
-    if(dust){
+    if(dust&&cut>0){
       c.globalCompositeOperation='destination-out';
-      c.globalAlpha=.73;c.drawImage(dust,w*.13,h*.11,w*.74,h*.78);
+      c.globalAlpha=cut;c.drawImage(dust,w*.13,h*.11,w*.74,h*.78);
     }
     c.globalAlpha=1;c.globalCompositeOperation='source-in';
     c.fillStyle=ink;c.fillRect(0,0,w,h);
     this.root.appendChild(c.canvas);
     return c.canvas;
   }
+  // Wind-combed fBm cloud-mist veil for the white theme.
+  // Glides strictly one-way downwind, stretching and dissolving softly like real cloud vapor.
+  windLayer(seed,variant,ink,night){
+    const canvas=buildCloudVeil(seed,variant,ink,night,false);
+    this.root.appendChild(canvas);
+    return canvas;
+  }
   sync(scene){
     // Keep existing allocations when panning a crowded page. Limit the extra
     // backing stores to 16 pairs (about 12 MiB). Every group keeps its base.
+    const theme=scene.theme||'white',night=!!scene.night;
+    const sig=ink=>theme+':'+(night?1:0)+':'+ink;
     for(const [id,row] of this.active){
-      if(this.pending.get(id)?.ink===row.ink)continue;
+      const next=this.pending.get(id);
+      if(next&&sig(next.ink)===row.sig)continue;
       for(const canvas of row.layers)canvas.remove();
       this.active.delete(id);
     }
@@ -93,34 +333,90 @@ class Currents{
       let row=this.active.get(id);
       if(!row){
         if(this.active.size>=16)continue;
-        const seed=indexOf(id),k=(seed>>>3)%3,im=scene.images;
-        const a=im[cloudKeys[(k+1)%3]],b=im[cloudKeys[(k+2)%3]];
-        if(!a||!b)continue;
-        const layers=[this.layer(a,b,g.ink),this.layer(b,a,g.ink)];
-        row={layers,ink:g.ink,phase:(seed&65535)*Math.PI/32768,rate:.18+(seed>>>16)%57*.001};
+        const seed=indexOf(id),im=scene.images;
+        let layers;
+        if(theme==='white'){
+          layers=[this.windLayer(seed,0,g.ink,night),this.windLayer(seed,1,g.ink,night)];
+        }else if(theme==='ink'){
+          const odd=seed&1;
+          const a=im[odd?'wash':'tide'],b=im[odd?'tide':'wash'];
+          if(!a||!b)continue;
+          const tint=washColor(g.ink,night,.64);
+          layers=[this.layer(a,b,tint,.36),this.layer(b,a,tint,.36)];
+        }else{
+          const k=(seed>>>3)%3;
+          const a=im[cloudKeys[(k+1)%3]],b=im[cloudKeys[(k+2)%3]];
+          if(!a||!b)continue;
+          layers=[this.layer(a,b,g.ink,.73),this.layer(b,a,g.ink,.73)];
+        }
+        const baseRate=theme==='ink'?.22:theme==='white'?.052:.17;
+        const spread=theme==='ink'?.0010:theme==='white'?.00035:.0011;
+        row={
+          layers,ink:g.ink,sig:sig(g.ink),theme,seed,
+          style:(seed>>>15)%3,spin:(seed&1)?1:-1,
+          windAngle:-.08+(rand(seed,7)-.5)*.05,
+          phase:(seed&65535)*Math.PI/32768,
+          phaseUnit:rand(seed,8),
+          rate:baseRate+(seed>>>16)%57*spread,
+          baseOp:[0,0]
+        };
         this.active.set(id,row);
       }
       row.group=g;
-      const gain=g.alpha*[.94,1,.96,.72,.45][g.level]*(scene.night?1:.63);
-      row.layers[0].style.opacity=String(.46*gain);
-      row.layers[1].style.opacity=String(.35*gain);
+      const levelGain=[.94,1,.96,.72,.45][g.level];
+      const gain=g.alpha*levelGain*(theme==='space'?(night?1:.66):theme==='white'?(night?1.15:1):1);
+      const op=theme==='white'?[.82,.68]:theme==='ink'?[.24,.17]:[.48,.37];
+      row.baseOp=[op[0]*gain,op[1]*gain];
+      row.layers[0].style.opacity=String(row.baseOp[0]);
+      row.layers[1].style.opacity=String(row.baseOp[1]);
     }
     this.pending.clear();
   }
   step(time,strength){
-    for(const {group:g,layers,phase,rate} of this.active.values()){
+    for(const row of this.active.values()){
+      const {group:g,layers,theme,phase,phaseUnit,rate,windAngle,spin,style,baseOp}=row;
       for(let i=0;i<2;i++){
-        const sign=i?-1:1,p=phase+2.32*i,t=sign*rate*time*(1+.23*i);
-        const u=strength*Math.sin(t+p),v=strength*Math.cos(t*.83+p);
-        // Apply local rotation and shear before projection, like Scene.group.
-        // Even a very wide cluster stays anchored to its members at every zoom.
-        const theta=.96*Math.sin(phase)+sign*.54+.083*u;
-        const cos=Math.cos(theta),sin=Math.sin(theta),shear=.085*v;
-        const w=(i?2.08:2.67)/ribbonWidth,h=(i?1.75:2.26)/ribbonHeight;
-        const x=g.x+g.rx*.17*Math.cos(p)+Math.min(34,g.rx*.13)*u;
-        const y=g.y+g.ry*(.14+.16*Math.sin(p))+Math.min(22,g.ry*.13)*v;
-        const a=g.rx*w*cos,b=g.ry*w*sin,c=g.rx*h*(cos*shear-sin),d=g.ry*h*(sin*shear+cos);
-        const left=x-(ribbonWidth*a+ribbonHeight*c)/2,top=y-(ribbonWidth*b+ribbonHeight*d)/2;
+        const lw=layers[i].width||ribbonWidth,lh=layers[i].height||ribbonHeight;
+        let a,b,c,d,left,top;
+        if(theme==='white'){
+          // Seamless dual-phase unidirectional cloud-mist drift: wispy vapor layers peel
+          // gently forward downwind, elongate softly with the breeze, and dissolve into paper.
+          const u=strength>0?((time*rate*strength+phaseUnit+i*.5)%1+1)%1:(i?.66:.34);
+          const env=strength>0?Math.pow(Math.sin(u*Math.PI),.68):.76;
+          layers[i].style.opacity=String(baseOp[i]*env);
+          const cos=Math.cos(windAngle),sin=Math.sin(windAngle);
+          const stretch=1+(.16*(u-.5))+(i?.05:0);
+          const swell=1+.06*Math.sin(u*Math.PI);
+          const shear=.11*(u-.5);
+          const sx=(i?2.42:2.72)*stretch;
+          const sy=(i?2.12:2.38)*swell;
+          const w=sx/lw,h=sy/lh;
+          const travel=Math.min(165,g.rx*.82)*(i?1.15:1);
+          const along=(u-.44)*travel;
+          const across=(i?-g.ry*.14:g.ry*.08)-Math.sin(u*Math.PI)*Math.min(12,g.ry*.09);
+          const x=g.x+along*cos-across*sin;
+          const y=g.y+along*sin+across*cos;
+          a=g.rx*w*cos;b=g.ry*w*sin;c=g.rx*h*(cos*shear-sin);d=g.ry*h*(sin*shear+cos);
+          left=x-(lw*a+lh*c)/2;top=y-(lw*b+lh*d)/2;
+        }else{
+          const sign=(i?-1:1)*(theme==='space'?spin:1),p=phase+2.32*i,t=sign*rate*time*(1+.20*i);
+          const u=strength*Math.sin(t+p),v=strength*Math.cos(t*.83+p);
+          const bFreq=theme==='ink'?.36:(.26+style*.02);
+          const bAmp=theme==='ink'?.055:(.042+style*.005);
+          const breath=1+strength*(bAmp*Math.sin(bFreq*time+phase+i*1.5)+.014*Math.cos(bFreq*.68*time-p));
+          const baseAngle=theme==='ink'?.24*Math.sin(phase)+sign*.38:.96*Math.sin(phase)+sign*(.46+style*.06);
+          const theta=baseAngle+(theme==='ink'?.11:.11)*u;
+          const cos=Math.cos(theta),sin=Math.sin(theta),shear=(theme==='ink'?.09:.10)*v;
+          const sw=theme==='ink'?(i?2.28:2.76):(i?2.14:2.74);
+          const sh=theme==='ink'?(i?2.04:2.48):(i?1.82:2.34);
+          const w=sw*breath/lw,h=sh*breath/lh;
+          const dxMax=theme==='ink'?32:40,dyMax=theme==='ink'?22:28;
+          const dxFrac=theme==='ink'?.13:.16,dyFrac=theme==='ink'?.12:.15;
+          const x=g.x+g.rx*.15*Math.cos(p)+Math.min(dxMax,g.rx*dxFrac)*u;
+          const y=g.y+g.ry*(.11+.14*Math.sin(p))+Math.min(dyMax,g.ry*dyFrac)*v;
+          a=g.rx*w*cos;b=g.ry*w*sin;c=g.rx*h*(cos*shear-sin);d=g.ry*h*(sin*shear+cos);
+          left=x-(lw*a+lh*c)/2;top=y-(lw*b+lh*d)/2;
+        }
         layers[i].style.transform='matrix('+[a,b,c,d,left,top].join(',')+')';
       }
     }
@@ -129,7 +425,7 @@ class Currents{
 class Scene{
   constructor(canvas,onLoad){
     this.canvas=canvas;this.update=onLoad;this.images={};this.loading={};this.tiles=new Map();this.families=new Map();this.dried=new Map();this.hues=new Map();
-    this.cloudWidth=768;this.clouds=new Map();this.smallClouds=new Map();this.cores=new Map();
+    this.cloudWidth=768;this.clouds=new Map();this.smallClouds=new Map();this.cores=new Map();this.cloudStamps=new Map();this.cloudVeils=new Map();
   }
   load(theme){
     if(!files[theme]||this.loading[theme]||typeof Image==='undefined')return;
@@ -240,10 +536,11 @@ class Scene{
     this.families=next;
   }
   family(id){return this.families.get(id)??indexOf(id)%6}
-  thumbnail(node,id){
-    const slot=this.family(id);
+  thumbnail(node,id,t=0){
+    const slot=this.family(id),seed=indexOf(id);
+    const spin=t?((seed&1)?1:-1)*(.032+rand(seed,9)*.028)*t:0;
     node.style.backgroundPosition=(slot%3*50)+'% '+(slot>2?100:0)+'%';
-    node.style.transform='translateY(var(--cluster-shift,0px)) rotate('+this.tilt(id,slot)+'rad) scale(var(--cluster-scale,1))';
+    node.style.transform='translateY(var(--cluster-shift,0px)) rotate('+(this.tilt(id,slot)+spin).toFixed(4)+'rad) scale(var(--cluster-scale,1))';
   }
   tilt(id,slot){return ((indexOf(id)>>>9)%101-50)*[.012,.004,.007,.007,.007,.009][slot]}
   galaxy(c,x,y,w,h,key){
@@ -319,17 +616,47 @@ class Scene{
     cache.set(id,layer.canvas);
     return layer.canvas;
   }
+  cloudStamp(rx,ry,seed,style,ink,mini){
+    const aspectKey=Math.round(Math.min(4,Math.max(.25,rx/Math.max(40,ry)))*8);
+    const id=[seed,style,aspectKey,ink.toLowerCase(),this.night?1:0,mini?1:0].join(':');
+    const cached=this.cloudStamps.get(id);
+    if(cached){this.cloudStamps.delete(id);this.cloudStamps.set(id,cached);return cached}
+    const stamp=buildWatercolorCloud(rx,ry,seed,style,ink,this.night,mini);
+    if(this.cloudStamps.size>=36)this.cloudStamps.delete(this.cloudStamps.keys().next().value);
+    this.cloudStamps.set(id,stamp);
+    return stamp;
+  }
+  cloudVeil(seed,variant,ink){
+    const id=[seed,variant,ink.toLowerCase(),this.night?1:0].join(':');
+    const cached=this.cloudVeils.get(id);
+    if(cached){this.cloudVeils.delete(id);this.cloudVeils.set(id,cached);return cached}
+    const veil=buildCloudVeil(seed,variant,ink,this.night,true);
+    if(this.cloudVeils.size>=36)this.cloudVeils.delete(this.cloudVeils.keys().next().value);
+    this.cloudVeils.set(id,veil);
+    return veil;
+  }
   group(c,x,y,rx,ry,ink,idx,alpha,level,mini,groupId){
+    if(this.theme==='white'){
+      const seed=indexOf(groupId||String(idx)),style=(seed>>>15)%3;
+      const exposure=(mini?.96:[.96,.94,.88,.72,.52][level])*(this.night?1.15:1);
+      const stamp=this.cloudStamp(rx,ry,seed,style,ink,mini);
+      const scale=rx/Math.max(1,stamp.rx);
+      c.save();
+      c.globalAlpha=clamp(alpha*exposure);
+      place(c,stamp.canvas,x,y,stamp.w*scale,stamp.h*scale);
+      c.restore();
+      return;
+    }
     const phase=groupId?indexOf(groupId)*.0007:idx*1.745;
     c.save();c.translate(x,y);c.scale(rx,ry);
     if(this.theme==='ink'){
       const hue=washColor(ink,this.night,.64);
       const odd=groupId?(indexOf(groupId)&1):idx%2;
       c.rotate(.18*Math.sin(phase+.6));c.scale(odd?-1:1,1);
-      c.globalAlpha=clamp(alpha*(mini?.63:[.345,.327,.305,.25,.17][level]));
+      c.globalAlpha=clamp(alpha*(mini?.50:[.22,.21,.195,.16,.11][level]));
       place(c,this.tint(odd?'tide':'wash',hue),0,0,2.89,2.88);
       c.rotate(-.41);
-      c.globalAlpha=alpha*(mini?.35:.18);
+      c.globalAlpha=alpha*(mini?.24:.11);
       place(c,this.tint(odd?'wash':'tide',hue),.22*Math.sin(phase),-.13,2.65,2.07);
     }else if(this.theme==='space'){
       // A group's persistent ID controls only the shape. Geometry therefore
@@ -338,7 +665,7 @@ class Scene{
       const key=cloudKeys[(seed>>>3)%3];
       const cloud=this.nebula(key,ink,mini);
       const gain=key==='cloud'?.92:1.19;
-      const exposure=mini?.58:[1,.99,.92,.68,.46][level];
+      const exposure=mini?.48:[1,.99,.92,.68,.46][level];
       c.rotate(.96*Math.sin(angle));c.scale(seed&16?-1:1,seed&32?-1:1);
       c.globalCompositeOperation=this.night?'screen':'source-over';
       c.globalAlpha=clamp(alpha*exposure*gain*(this.night?1:.74));
@@ -356,6 +683,446 @@ class Scene{
       s.fillStyle=g;s.fillRect(0,0,160,160);this.shade=s.canvas;
     }
     place(c,this.shade,x,y,Math.max(104,w*1.55+24),Math.max(64,h*1.72+16));
+  }
+  // Helper: draw one very faint, very slow, slender cloud-vapor wisp drifting along the wind.
+  drawVaporWisp(c,cx,cy,len,amp,angle,wavePhase,rgb,alpha,width){
+    const cs=Math.cos(angle),sn=Math.sin(angle);
+    const x0=cx-len*.5*cs,y0=cy-len*.5*sn,x1=cx+len*.5*cs,y1=cy+len*.5*sn;
+    const gr=c.createLinearGradient?.(x0,y0,x1,y1);
+    if(gr){
+      gr.addColorStop(0,rgba(rgb,0));
+      gr.addColorStop(.28,rgba(rgb,alpha));
+      gr.addColorStop(.72,rgba(rgb,alpha*.82));
+      gr.addColorStop(1,rgba(rgb,0));
+      c.strokeStyle=gr;
+    }else c.strokeStyle=rgba(rgb,alpha*.7);
+    c.lineWidth=width;
+    c.beginPath();
+    const segs=12;
+    for(let k=0;k<=segs;k++){
+      const f=k/segs,lx=(f-.5)*len;
+      const ly=amp*Math.sin(f*Math.PI*1.35+wavePhase);
+      const px=cx+lx*cs-ly*sn,py=cy+lx*sn+ly*cs;
+      if(k===0)c.moveTo(px,py);else c.lineTo(px,py);
+    }
+    c.stroke();
+  }
+  // Serene white-theme ambient pass: only 3 very slow, very faint elongated cloud-vapor wisps
+  // gliding strictly one-way downwind (zero scattered leaves, curls, or busy motes).
+  whiteBreeze(c,W,H,t,strength,cam,groups,z=1){
+    if(this.theme!=='white'||strength<=0)return;
+    const night=this.night;
+    const baseColor=night?[176,220,214]:[98,136,124];
+    c.save();
+    c.lineCap='round';
+    const count=groups?3:2;
+    const angle=-.08;
+    const cs=Math.cos(angle),sn=Math.sin(angle);
+    for(let i=0;i<count;i++){
+      const seed=indexOf('vw:'+i);
+      const period=24+rand(seed,1)*10;
+      const u=((t*Math.min(1.3,strength)+rand(seed,2)*period)%period)/period;
+      const env=Math.sin(u*Math.PI);
+      if(env<.04)continue;
+      const span=W+420;
+      const dist=(u-.5)*span;
+      const lane=(((H*(.22+.28*i+rand(seed,3)*.10)-(cam?.y||0)*.05)%H)+H)%H;
+      const cx=W*.5+dist*cs;
+      const cy=lane+dist*sn*.3;
+      const len=220+rand(seed,4)*170;
+      const amp=7+rand(seed,5)*7;
+      const tint=groups&&groups.length?mixRgb(baseColor,hexRgb(groups[i%groups.length].ink),.35):baseColor;
+      const a=(night?.13:.11)*env*env;
+      this.drawVaporWisp(c,cx,cy,len,amp,angle,t*.26+i*2.1,tint,a,1.0+rand(seed,6)*.4);
+    }
+    c.restore();
+  }
+  // Tranquil deep-space starfield + one ultra-rare distant shooting star (never hectic).
+  drawStarfield(c,W,H,t,strength,cam,density=1){
+    const count=Math.round(46*density);
+    const pad=90,spanW=W+pad*2,spanH=H+pad*2;
+    const cx=cam?.x||0,cy=cam?.y||0;
+    c.save();
+    for(let i=0;i<count;i++){
+      const seed=indexOf('sf:'+i);
+      const plane=i%3===0?.11:.05;
+      const bx=rand(seed,1)*spanW-cx*plane;
+      const by=rand(seed,2)*spanH-cy*plane;
+      const x=((bx%spanW)+spanW)%spanW-pad;
+      const y=((by%spanH)+spanH)%spanH-pad;
+      const freq=.32+rand(seed,3)*.58;
+      const phase=rand(seed,4)*tau;
+      const tw=.58+.42*(.5+.5*Math.sin(t*freq*Math.max(.2,strength)+phase));
+      const r=.52+rand(seed,5)*.92;
+      const col=starPalette[seed%starPalette.length];
+      const a=(.16+rand(seed,6)*.34)*tw;
+      c.fillStyle=rgba(col,a);
+      c.beginPath();c.arc(x,y,r,0,tau);c.fill();
+    }
+    // Single ultra-rare, soft shooting star (~once every 22s, calm quiet surprise).
+    if(strength>0){
+      const period=22.5;
+      const shifted=t+6.5;
+      const cycle=Math.floor(shifted/period);
+      const local=shifted-cycle*period;
+      const dur=1.05;
+      if(local>=0&&local<=dur){
+        const u=local/dur,env=Math.sin(u*Math.PI);
+        const mSeed=indexOf('mt:0:'+cycle);
+        const sx=W*(.16+.68*rand(mSeed,1)),sy=H*(.10+.42*rand(mSeed,2));
+        const ang=.34+rand(mSeed,3)*.44+(mSeed&1?0:Math.PI-.70);
+        const travel=180+rand(mSeed,4)*140,tailLen=56+rand(mSeed,5)*54;
+        const hx=sx+Math.cos(ang)*travel*u,hy=sy+Math.sin(ang)*travel*u;
+        const tx=hx-Math.cos(ang)*tailLen*Math.min(1,u*2.2),ty=hy-Math.sin(ang)*tailLen*Math.min(1,u*2.2);
+        const col=starPalette[mSeed%starPalette.length];
+        const gr=c.createLinearGradient?.(tx,ty,hx,hy);
+        if(gr){
+          gr.addColorStop(0,rgba(col,0));
+          gr.addColorStop(.72,rgba(col,.18*env));
+          gr.addColorStop(1,rgba([255,255,255],.46*env));
+          c.strokeStyle=gr;
+        }else c.strokeStyle=rgba(col,.26*env);
+        c.lineWidth=1.05;c.lineCap='round';
+        c.beginPath();c.moveTo(tx,ty);c.lineTo(hx,hy);c.stroke();
+        c.fillStyle=rgba([255,255,255],.52*env);
+        c.beginPath();c.arc(hx,hy,1.25,0,tau);c.fill();
+      }
+    }
+    c.restore();
+  }
+  // Recessed, soft-glow per-group cosmic depth signature (zero sharp wireframe lines that
+  // could compete with semantic links; 4 varied serene archetypes per group ID).
+  drawGroupCosmos(c,g,t,strength,mini=false){
+    const seed=indexOf(g.id),kind=(seed>>>7)%4;
+    const rgb=mixRgb(hexRgb(g.ink),[224,240,255],.40);
+    const bright=mixRgb(hexRgb(g.ink),[255,255,255],.74);
+    const spin=(seed&1)?1:-1;
+    const tilt=(rand(seed,1)-.5)*.90;
+    const baseA=clamp(g.alpha)*(mini?.85:.88);
+    const rx=g.rx,ry=g.ry;
+    const s=mini?.58:1;
+    c.save();
+    c.translate(g.x,g.y);
+    c.globalCompositeOperation='screen';
+    if(kind===0){
+      // Kind 0: Quiet open star cluster — fine warm/cool jewel-like pinpoints breathing slowly.
+      const stars=mini?7:11;
+      for(let k=0;k<stars;k++){
+        const a=rand(seed,20+k)*tau+spin*t*.008*strength;
+        const rad=Math.pow(rand(seed,30+k),.65)*.78;
+        const px=Math.cos(a)*rx*rad,py=Math.sin(a)*ry*rad;
+        const tw=.52+.48*(.5+.5*Math.sin(t*(.42+rand(seed,40+k)*.55)+k*2.1));
+        const col=k%3===0?[255,244,224]:k%3===1?bright:rgb;
+        const r=(mini?.85:1.1)+rand(seed,50+k)*(.65*s);
+        c.fillStyle=rgba(col,.58*tw*baseA);
+        c.beginPath();c.arc(px,py,r,0,tau);c.fill();
+        if(k%5===0){
+          c.fillStyle=rgba(col,.16*tw*baseA);
+          c.beginPath();c.arc(px,py,r*3.2,0,tau);c.fill();
+        }
+      }
+    }else if(kind===1){
+      // Kind 1: Distant deep-field micro-galaxy nestled quietly in the nebula depth (photographic, zero hard lines).
+      const atlas=this.images.galaxies;
+      const gx=(rand(seed,60)-.5)*rx*.42,gy=(rand(seed,61)-.5)*ry*.34;
+      const rot=tilt+spin*t*.014*strength;
+      if(atlas){
+        const slot=(seed>>>5)%6,tw=atlas.width/3,th=atlas.height/2;
+        const size=Math.min(mini?42:86,Math.max(mini?24:46,Math.min(rx,ry)*.46));
+        c.save();c.translate(gx,gy);c.rotate(rot);
+        c.globalAlpha=.34*baseA;
+        c.drawImage(atlas,(slot%3)*tw,slot>2?th:0,tw,th,-size*.6,-size*.45,size*1.2,size*.9);
+        c.restore();
+      }else{
+        const gr=c.createRadialGradient(gx,gy,0,gx,gy,Math.min(rx,ry)*.26);
+        if(gr){
+          gr.addColorStop(0,rgba(bright,.26*baseA));gr.addColorStop(1,rgba(rgb,0));
+          c.fillStyle=gr;c.beginPath();c.arc(gx,gy,Math.min(rx,ry)*.26,0,tau);c.fill();
+        }
+      }
+    }else if(kind===2){
+      // Kind 2: Soft diffuse Saturnian dust-glow band + one glacially slow micro-moon (no hard wireframe).
+      const orx=rx*(.64+rand(seed,70)*.10),ory=ry*(.34+rand(seed,71)*.12);
+      c.save();c.rotate(tilt);
+      c.strokeStyle=rgba(rgb,.078*baseA);
+      c.lineWidth=(mini?4.0:8.5);
+      c.beginPath();
+      if(c.ellipse)c.ellipse(0,0,orx,ory,0,0,tau);else c.arc(0,0,orx*.7,0,tau);
+      c.stroke();
+      c.strokeStyle=rgba(bright,.072*baseA);
+      c.lineWidth=(mini?1.5:2.8);
+      c.beginPath();
+      if(c.ellipse)c.ellipse(0,0,orx,ory,0,.15,2.45);
+      c.stroke();
+      const ang=spin*t*(mini?.14:.085)*Math.max(.15,strength)+rand(seed,74)*tau;
+      const mx=Math.cos(ang)*orx,my=Math.sin(ang)*ory;
+      const depth=.60+.40*Math.sin(ang);
+      const mr=(mini?1.35:1.85)*(.85+.2*depth);
+      c.fillStyle=rgba([246,252,255],.74*depth*baseA);
+      c.beginPath();c.arc(mx,my,mr,0,tau);c.fill();
+      c.fillStyle=rgba(rgb,.24*depth*baseA);
+      c.beginPath();c.arc(mx,my,mr*3.2,0,tau);c.fill();
+      c.restore();
+    }else{
+      // Kind 3: Quiet breathing nebula heart shimmer + sparse fine cosmic dust.
+      const fx=(rand(seed,80)-.5)*rx*.32,fy=(rand(seed,81)-.5)*ry*.28;
+      const breath=.5+.5*Math.sin(t*.38+rand(seed,82)*tau);
+      const rad=Math.min(rx,ry)*(.34+.08*breath);
+      const gr=c.createRadialGradient(fx,fy,0,fx,fy,rad);
+      if(gr){
+        gr.addColorStop(0,rgba(bright,(.14+.07*breath)*baseA));
+        gr.addColorStop(.55,rgba(rgb,(.06+.03*breath)*baseA));
+        gr.addColorStop(1,rgba(rgb,0));
+        c.fillStyle=gr;c.beginPath();c.arc(fx,fy,rad,0,tau);c.fill();
+      }
+      const dust=mini?4:7;
+      for(let k=0;k<dust;k++){
+        const a=rand(seed,90+k)*tau+spin*t*.012*strength;
+        const dist=.24+rand(seed,100+k)*.62;
+        const px=fx+Math.cos(a)*rx*dist,py=fy+Math.sin(a)*ry*dist;
+        const tw=.50+.50*(.5+.5*Math.sin(t*.52+k*2.2));
+        c.fillStyle=rgba(k%2?bright:rgb,.48*tw*baseA);
+        c.beginPath();c.arc(px,py,(mini?.75:1.05)+rand(seed,110+k)*.4,0,tau);c.fill();
+      }
+    }
+    c.restore();
+  }
+  // Serene cosmic layer for the space theme: tranquil starfield, rare meteor, recessed per-group depth, and calm pin/selected orbit.
+  spaceCosmos(c,W,H,t,strength,cam,z,level,groups,items,points,activeSet){
+    if(this.theme!=='space'||!this.night)return;
+    this.drawStarfield(c,W,H,t,strength,cam,1);
+    if(groups&&groups.length){
+      const limit=Math.min(groups.length,16);
+      for(let i=0;i<limit;i++)this.drawGroupCosmos(c,groups[i],t,strength,false);
+    }
+    // Understated, slow planetary orbit ONLY on pinned or single-selected stars.
+    if(items&&z>=.48){
+      const zoom=Math.sqrt(Math.min(2.0,z));
+      const fadeOut=level===4?1-smooth((z-2.47)/.67):1;
+      c.save();
+      c.globalCompositeOperation='screen';
+      for(const a of items){
+        if(a.outside||a.opacity==='0')continue;
+        const isPin=!!a.n.pin,isSel=activeSet?.has(a.k)&&activeSet.size===1;
+        if(!isPin&&!isSel)continue;
+        const pt=points[a.k];if(!pt)continue;
+        const op=+a.opacity*fadeOut;if(op<=.03)continue;
+        const seed=a.seed,tilt=(rand(seed,201)-.5)*.9;
+        const rBase=(isSel?14.5:13)*(.44+.60*zoom);
+        const rx=rBase*2.15,ry=rx*.46;
+        const rgb=mixRgb(hexRgb(a.ink),[212,236,255],.52);
+        c.save();c.translate(pt[0],pt[1]);c.rotate(tilt);
+        c.strokeStyle=rgba(rgb,(isSel?.26:.18)*op);
+        c.lineWidth=.85;
+        c.beginPath();
+        if(c.ellipse)c.ellipse(0,0,rx,ry,0,0,tau);else c.arc(0,0,rBase*1.4,0,tau);
+        c.stroke();
+        const speed=(.40+rand(seed,202)*.14)*Math.max(.15,strength);
+        const q=orbit(t*speed,seed,rBase*.74);
+        const depth=.60+.40*(q.z/(Math.hypot(q.x,q.y,q.z)||1));
+        const mr=(isSel?2.2:1.8)*(.82+.24*zoom);
+        c.fillStyle=rgba([244,251,255],.84*depth*op);
+        c.beginPath();c.arc(q.x,q.y,mr,0,tau);c.fill();
+        c.fillStyle=rgba(rgb,.28*depth*op);
+        c.beginPath();c.arc(q.x,q.y,mr*2.9,0,tau);c.fill();
+        c.restore();
+      }
+      c.restore();
+    }
+  }
+  // Background atmosphere for Tab atlas view.
+  atlasAtmosphere(c,W,H,t,strength,cam){
+    if(strength<=0)return;
+    if(this.theme==='space'&&this.night){
+      this.drawStarfield(c,W,H,t,strength,cam,.85);
+    }else if(this.theme==='white'){
+      this.whiteBreeze(c,W,H,t,strength*.88,cam,null,1);
+    }
+  }
+  // Calm, clean live overlay inside each visible thumbnail card in Tab overview.
+  atlasThumbnail(c,m,k,t,strength,rich=true,hovered=false){
+    const meta=m.meta;
+    if(!meta||strength<=0)return;
+    const w=374,h=184,hBoost=hovered?1.26:1;
+    const ox=Math.round(m.x-k*w/2),oy=Math.round(m.y-k*246/2);
+    c.save();
+    c.translate(ox,oy);
+    c.scale(k,k);
+    // Soft elliptical clip strictly inside the thumbnail's graphic window (never covers title text below y=184).
+    c.beginPath();
+    if(c.ellipse)c.ellipse(w/2,h/2,w*.485,h*.485,0,0,tau);
+    else c.rect(0,0,w,h);
+    c.clip();
+    if(this.theme==='space'&&this.night){
+      // 1) Calm, slow-breathing miniature nebula wisps over each group.
+      if(rich){
+        c.save();
+        c.globalCompositeOperation='screen';
+        for(let i=0;i<Math.min(meta.groups.length,6);i++){
+          const g=meta.groups[i];
+          const key=cloudKeys[((g.seed>>>3)+1)%3];
+          const cloud=this.nebula(key,g.ink,true);
+          if(!cloud)continue;
+          const phase=(g.seed&65535)*Math.PI/32768;
+          const spin=(g.seed&1)?1:-1;
+          const breath=1+strength*(hovered?.12:.09)*Math.sin(t*.42+phase);
+          const ang=.5*Math.sin(phase)+spin*t*.14*strength;
+          const dx=Math.min(12,g.rx*.16)*strength*Math.sin(t*.32+phase);
+          const dy=Math.min(8,g.ry*.14)*strength*Math.cos(t*.26+phase);
+          c.save();
+          c.translate(g.x+dx,g.y+dy);
+          c.rotate(ang);
+          c.globalAlpha=.38*hBoost;
+          place(c,cloud,0,0,g.rx*2.55*breath,g.ry*2.25*breath);
+          c.restore();
+        }
+        c.restore();
+      }
+      // 2) Recessed miniature per-group cosmic depth signature.
+      for(let i=0;i<Math.min(meta.groups.length,5);i++){
+        this.drawGroupCosmos(c,meta.groups[i],t,strength,true);
+      }
+      // 3) Calm starlight beads gliding along miniature page edges.
+      if(meta.edges&&meta.edges.length){
+        c.save();c.globalCompositeOperation='screen';
+        for(let i=0;i<meta.edges.length;i++){
+          const [ax,ay,bx,by,ink,dir]=meta.edges[i];
+          const q=(t*(.13+(i%3)*.02)+i*.273)%1;
+          const u=dir?q:(1-Math.cos(tau*q))/2;
+          const px=ax+(bx-ax)*u,py=ay+(by-ay)*u;
+          const col=mixRgb(hexRgb(ink),[236,246,255],.65);
+          c.fillStyle=rgba(col,.26*hBoost);c.beginPath();c.arc(px,py,hovered?3.3:2.8,0,tau);c.fill();
+          c.fillStyle=rgba([255,255,255],.76*hBoost);c.beginPath();c.arc(px,py,hovered?1.35:1.15,0,tau);c.fill();
+        }
+        c.restore();
+      }
+      // 4) Gentle asynchronous star shimmer + understated slow orbit on pinned stars.
+      c.save();
+      c.globalCompositeOperation='screen';
+      for(const pt of meta.pts){
+        const freq=.62+rand(pt.seed,1)*.95;
+        const tw=.46+.54*(.5+.5*Math.sin(t*freq+rand(pt.seed,2)*tau));
+        const r=(pt.pin?4.2:2.1)*(.82+.28*tw)*(hovered?1.12:1);
+        const col=pt.pin?[255,244,218]:starPalette[pt.seed%starPalette.length];
+        c.fillStyle=rgba(col,(pt.pin?.54:.38)*tw*hBoost);
+        c.beginPath();c.arc(pt.x,pt.y,r,0,tau);c.fill();
+        if(pt.pin){
+          const tilt=(rand(pt.seed,201)-.5)*.9;
+          c.save();c.translate(pt.x,pt.y);c.rotate(tilt);
+          c.strokeStyle=rgba([210,235,255],.22*hBoost);c.lineWidth=.7;
+          c.beginPath();if(c.ellipse)c.ellipse(0,0,14,6.5,0,0,tau);c.stroke();
+          const ang=t*.55+pt.seed*.01;
+          c.fillStyle=rgba([255,255,255],.82*hBoost);
+          c.beginPath();c.arc(Math.cos(ang)*14,Math.sin(ang)*6.5,1.45,0,tau);c.fill();
+          c.restore();
+        }
+      }
+      c.restore();
+    }else if(this.theme==='white'){
+      const night=this.night;
+      // 1) Wind-combed fBm cloud-mist veils drifting strictly ONE-WAY downwind over each miniature watercolor cloud.
+      if(rich){
+        const windAng=-.08,cs=Math.cos(windAng),sn=Math.sin(windAng);
+        for(let i=0;i<Math.min(meta.groups.length,6);i++){
+          const g=meta.groups[i];
+          const phaseUnit=rand(g.seed,8);
+          const rate=.085+rand(g.seed,9)*.025;
+          for(let layer=0;layer<2;layer++){
+            const u=((t*rate*strength+phaseUnit+layer*.5)%1+1)%1;
+            const env=Math.pow(Math.sin(u*Math.PI),.70);
+            if(env<.04)continue;
+            const veil=this.cloudVeil(g.seed,layer,g.ink);
+            const travel=Math.min(44,g.rx*.82);
+            const along=(u-.44)*travel;
+            const across=(layer?-g.ry*.12:g.ry*.08)-Math.sin(u*Math.PI)*3;
+            c.save();
+            c.translate(g.x+along*cs-across*sn,g.y+along*sn+across*cs);
+            c.rotate(windAng);
+            c.globalAlpha=clamp(.72*env*hBoost);
+            place(c,veil,0,0,g.rx*(2.55+.24*(u-.5)),g.ry*2.18);
+            c.restore();
+          }
+        }
+      }
+      // 2) Calm light beads flowing slowly along miniature page edges.
+      if(meta.edges&&meta.edges.length){
+        for(let i=0;i<meta.edges.length;i++){
+          const [ax,ay,bx,by,ink,dir]=meta.edges[i];
+          const q=(t*(.13+(i%3)*.02)+i*.273)%1;
+          const u=dir?q:(1-Math.cos(tau*q))/2;
+          const px=ax+(bx-ax)*u,py=ay+(by-ay)*u;
+          const rgb=hexRgb(ink);
+          c.fillStyle=rgba(rgb,.24*hBoost);c.beginPath();c.arc(px,py,hovered?3.3:2.8,0,tau);c.fill();
+          c.fillStyle=rgba(rgb,.72*hBoost);c.beginPath();c.arc(px,py,hovered?1.45:1.25,0,tau);c.fill();
+        }
+      }
+      // 3) Just 1–2 ultra-slow, ultra-faint slender cloud-vapor wisps drifting downwind across the thumbnail.
+      c.lineCap='round';
+      const baseRgb=meta.groups.length?hexRgb(meta.groups[0].ink):(night?[176,220,214]:[98,136,124]);
+      for(let i=0;i<2;i++){
+        const s=meta.seed^(i*9973);
+        const per=11+rand(s,1)*5;
+        const u=((t*strength+rand(s,2)*per)%per)/per;
+        const env=Math.sin(u*Math.PI);
+        if(env<.05)continue;
+        const cx=w*(.12+.76*u),cy=h*(.32+.36*i);
+        this.drawVaporWisp(c,cx,cy,76+rand(s,3)*34,4,-.08,t*.45+i*2.2,baseRgb,(night?.18:.15)*env*env*hBoost,.95);
+      }
+    }else if(this.theme==='ink'){
+      // Slow, peaceful wet-ink wash breathing + calm ink beads inside each miniature card.
+      if(rich){
+        for(let i=0;i<Math.min(meta.groups.length,6);i++){
+          const g=meta.groups[i];
+          const hue=washColor(g.ink,this.night,.64);
+          const odd=g.seed&1;
+          const tile=this.tint(odd?'wash':'tide',hue);
+          if(!tile)continue;
+          const phase=(g.seed&65535)*Math.PI/32768;
+          const breath=1+strength*(hovered?.12:.09)*Math.sin(t*.38+phase);
+          const drift=Math.min(10,g.rx*.14)*strength*Math.sin(t*.28+phase);
+          c.save();
+          c.translate(g.x+drift,g.y+drift*.4);
+          c.rotate(.22*Math.sin(t*.22+phase));
+          c.globalAlpha=.20*hBoost;
+          place(c,tile,0,0,g.rx*2.5*breath,g.ry*2.3*breath);
+          c.restore();
+        }
+      }
+      if(meta.edges&&meta.edges.length){
+        for(let i=0;i<meta.edges.length;i++){
+          const [ax,ay,bx,by,ink,dir]=meta.edges[i];
+          const q=(t*(.12+(i%3)*.02)+i*.273)%1;
+          const u=dir?q:(1-Math.cos(tau*q))/2;
+          const px=ax+(bx-ax)*u,py=ay+(by-ay)*u;
+          const rgb=hexRgb(ink);
+          c.fillStyle=rgba(rgb,.22*hBoost);c.beginPath();c.arc(px,py,hovered?3.3:2.8,0,tau);c.fill();
+          c.fillStyle=rgba(rgb,.66*hBoost);c.beginPath();c.arc(px,py,hovered?1.4:1.2,0,tau);c.fill();
+        }
+      }
+    }
+    c.restore();
+  }
+  // Subtle ambient motion around far-zoomed .mini.lite markers in Tab overview.
+  atlasLite(c,x,y,seed,current,t,strength,hovered=false){
+    if(strength<=0)return;
+    const pulse=.5+.5*Math.sin(t*.8+(seed&1023)*.01),hBoost=hovered?1.38:1;
+    c.save();
+    if(this.theme==='space'&&this.night){
+      c.globalCompositeOperation='screen';
+      c.fillStyle=rgba(current?[246,204,132]:[176,216,255],(.16+.20*pulse)*hBoost);
+      c.beginPath();c.arc(x,y+2,(4.5+pulse*3.2)*(hovered?1.2:1),0,tau);c.fill();
+    }else if(this.theme==='white'){
+      const col=current?[186,142,84]:[104,158,139];
+      c.strokeStyle=rgba(col,.26*pulse*hBoost);
+      c.lineWidth=hovered?1.35:1.05;
+      c.beginPath();c.arc(x,y+1,8.5+pulse*5,-.5,.85);c.stroke();
+    }else if(this.theme==='ink'){
+      const col=current?[175,92,66]:[78,108,100];
+      c.strokeStyle=rgba(col,.20*pulse*hBoost);
+      c.lineWidth=hovered?1.35:1.05;
+      c.beginPath();c.arc(x,y+1,8+pulse*4.5,0,tau);c.stroke();
+    }
+    c.restore();
   }
   // Three effects share the same seed and rotation: a pooled core, an asymmetric fringe and a single drying front.
   inkPoint(c,x,y,seed,ink,priority,level,amount,elapsed){
@@ -454,7 +1221,16 @@ class Scene{
       c.save();c.rotate((seed%620)*.01);
       c.drawImage(disc,category*tw,0,tw,disc.height,-span/2,-span/2,span,span);
       c.restore();
-      if(selected)this.planet(c,t,seed,radius);
+      if(selected){
+        c.save();
+        c.strokeStyle='rgba(196,226,255,.22)';c.lineWidth=.8;
+        c.beginPath();
+        const a=radius*2.9,e=.126,b=a*Math.sqrt(1-e*e)*.51;
+        if(c.ellipse)c.ellipse(-a*e,0,a,b,0,0,tau);
+        c.stroke();
+        c.restore();
+        this.planet(c,t,seed,radius);
+      }
     }
     c.restore();
   }
@@ -480,4 +1256,3 @@ class Scene{
   }
 }
 module.exports={Scene,Currents,files,indexOf,orbit,stellarProfile};
-

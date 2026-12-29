@@ -2,8 +2,8 @@
 const vm=require("node:vm"), make=require("../tools/build.cjs"), fixture=require("./fixture.cjs");
 const script=new vm.Script(make({
  instrument:s=>s.replace("io.ready?.({",`io.ready?.({
-    get:()=>({pid,cam,world,worldCam,chosen,route,level,previews:previews.size,visible:visible.size,atlasXY,active:pathActive,items,points,labels,frameItems,frameCurves,stable,ix,badges,flight,motion,scene,look,pg:pg()}),
-    groupSettings,paintLook,previewFor,select:selected,follow,zoomTo,fit,render:animate,previous,go,overview,refresh,search,openPathReader,change,layout,queuePreviews,edgeAt,continueNext,connect,history,editAt,finish,bridgeMenu,
+    get:()=>({pid,cam,world,worldCam,chosen,route,level,previews:previews.size,visible:visible.size,atlasXY,active:pathActive,items,points,labels,frameItems,frameCurves,frameGroups,stable,ix,badges,flight,motion,ambientTime,atlasTime,scene,look,pg:pg()}),
+    groupSettings,paintLook,previewFor,select:selected,follow,zoomTo,fit,render:animate,renderAtlas:animateAtlas,previous,go,overview,refresh,search,openPathReader,change,layout,queuePreviews,edgeAt,continueNext,connect,history,editAt,finish,bridgeMenu,
     editOne:k=>change(()=>{db.thoughts[k].body+='修改'}),
   `),
  boot:`
@@ -43,13 +43,13 @@ class E{
   addEventListener(k,f){listen(this.id,k,f)}
   remove(){if(this.parent)this.parent.children=this.parent.children.filter(p=>p!==this)}
   getBoundingClientRect(){return {top:0,bottom:0,left:0,right:0,width:0,height:0}}
-  getContext(){let g={canvas:this,createRadialGradient(){return{addColorStop(){}}}};return new Proxy(g,{get(o,p){if(p in o)return o[p];return ()=>{ctx++}}})}
+  getContext(){let g={canvas:this,createRadialGradient(){return{addColorStop(){}}},createLinearGradient(){return{addColorStop(){}}}};return new Proxy(g,{get(o,p){if(p in o)return o[p];return ()=>{ctx++}}})}
   get offsetWidth(){return Math.min(parseInt(this.style.maxWidth)||170,Math.max(18,[...this.textContent].length*(parseFloat(this.style.fontSize)||14)))} get offsetHeight(){return this.tagName==='button'?32:45}
   contains(x){return x===this||this.children.some(v=>v.contains(x))}
   focus(){} blur(){} select(){} matches(){return false} closest(k){return !k.startsWith(".")&&(this.dataset.page||this.dataset.k||this.dataset.g)?this:null}
   querySelector(t){return this.children.find(b=>b.tagName===t)||null}
 }
-for(const id of 'frame planes atmosphere pageLayer currents atlas atlasNodes atlasLinks peek nodes wires bar hint float shade write rectangle water lines bottom toast top right zoom pageTools logo trail'.split(' '))setup(id)
+for(const id of 'frame planes atmosphere pageLayer currents atlas atlasNodes atlasLinks atlasFx peek nodes wires bar hint float shade write rectangle water lines bottom toast top right zoom pageTools logo trail'.split(' '))setup(id)
 const doc={getElementById:id=>all[id]||null,elementFromPoint:()=>all.planes,createElement:t=>new E(t),body:setup('body'),addEventListener:(t,f)=>listen('doc',t,f),hidden:false};
 const env={params,fixture,document:doc,innerWidth:width,innerHeight:height,devicePixelRatio:1,console,performance,setTimeout(){},clearTimeout(){},navigator:{platform:'Win32'},addEventListener:(t,f)=>listen('win',t,f),matchMedia:()=>({matches:reduce,addEventListener(){}}),requestAnimationFrame(f){tasks.set(++req,f);return req},cancelAnimationFrame(id){tasks.delete(id)},requestIdleCallback(f){idle.set(++req,f);return req},cancelIdleCallback(id){idle.delete(id)}};
 env.window=env;env.crypto={getRandomValues:a=>crypto.getRandomValues(a)};

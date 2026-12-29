@@ -6,15 +6,15 @@ using System.Security.Cryptography;
 using System.Windows.Forms;
 using System.Diagnostics;
 using Microsoft.Win32;
-[assembly: AssemblyTitle("Noesis 0.10.0")]
+[assembly: AssemblyTitle("Noesis")]
 [assembly: AssemblyProduct("Noesis")]
 [assembly: AssemblyVersion("0.10.0.0")]
 [assembly: AssemblyFileVersion("0.10.0.0")]
 
 internal static class Setup {
-    const string Product = "Noesis 0.10.0";
-    const string Key = @"Software\Microsoft\Windows\CurrentVersion\Uninstall\studio.noesis.notes.0100";
-    const string Stamp = "Noesis-0100.install";
+    const string Product = "Noesis";
+    const string Key = @"Software\Microsoft\Windows\CurrentVersion\Uninstall\studio.noesis.notes";
+    const string Stamp = "Noesis.install";
     static readonly string[] Payload = {"Noesis.exe", "WebView2Loader.dll", "README.txt", "THIRD-PARTY-NOTICES.txt"};
     static readonly string Self = Assembly.GetExecutingAssembly().Location;
     static readonly string Desktop = Environment.GetFolderPath(Environment.SpecialFolder.DesktopDirectory);
@@ -66,15 +66,15 @@ internal static class Setup {
 #if REMOVE
     static void Uninstall() {
         string dir=Installed();
-        if(!Ours(dir)) throw new IOException("请在系统的“已安装的应用”中选择有效的 Noesis 0.10.0 版本。");
+        if(!Ours(dir)) throw new IOException("请在系统的“已安装的应用”中选择有效的 Noesis。");
         if(Same(Self,Uninstaller(dir))) {
-            string copy=Path.Combine(Path.GetTempPath(),"Noesis-0100-"+Guid.NewGuid().ToString("N")+".exe");
+            string copy=Path.Combine(Path.GetTempPath(),"Noesis-uninstall-"+Guid.NewGuid().ToString("N")+".exe");
             File.Copy(Self,copy,false);
             if(Hash(Self)!=Hash(copy)) throw new IOException("无法核对临时卸载程序。");
             Process.Start(new ProcessStartInfo(copy){UseShellExecute=false,WorkingDirectory=Path.GetTempPath()});
             return;
         }
-        if(MessageBox.Show("请先关闭 Noesis 0.10.0。\n\n仅卸载以下目录中的本版程序，保留笔记和工作区。\n"+dir+"\n\n确认卸载？",Product,MessageBoxButtons.YesNo,MessageBoxIcon.Question,MessageBoxDefaultButton.Button2)!=DialogResult.Yes) return;
+        if(MessageBox.Show("请先关闭 Noesis。\n\n仅卸载以下目录中的程序，保留笔记和工作区。\n"+dir+"\n\n确认卸载？",Product,MessageBoxButtons.YesNo,MessageBoxIcon.Question,MessageBoxDefaultButton.Button2)!=DialogResult.Yes) return;
         if(!Same(dir,Installed())) throw new IOException("安装位置已改变。");
         CheckPayload(dir);
         RemoveShortcut(Desktop,dir); RemoveShortcut(Programs,dir);
@@ -127,7 +127,7 @@ internal static class Setup {
     }
     static void Install(string input,bool shortcut) {
         string dir=Validate(input);
-        if(Ours(Installed())) throw new IOException("已安装本版本。请先在 Windows 设置中卸载旧的 0.10.0。");
+        if(Ours(Installed())) throw new IOException("已安装 Noesis。请先在 Windows 设置的“已安装的应用”中卸载旧版。");
         Extract(dir);
         try {
             using(var k=Registry.CurrentUser.CreateSubKey(Key)) {
@@ -150,9 +150,9 @@ internal static class Setup {
             f.BackColor=Color.FromArgb(247,249,248); f.ForeColor=Color.FromArgb(39,62,57);
             f.Icon=Icon.ExtractAssociatedIcon(Self);
             var title=new Label{Text="Noesis   ·   思想漫游",Font=new Font(f.Font.FontFamily,18F),AutoSize=true,Left=26,Top=21};
-            var detail=new Label{Text="0.10.0    /    Windows x64    /    需要 WebView2 运行时\n\n请在旧版导出 JSON 备份并关闭旧版。安装到空目录，保留原程序和笔记。",AutoSize=false,Width=542,Height=74,Left=30,Top=68};
+            var detail=new Label{Text="Windows x64    /    需要 WebView2 运行时\n\n安装到独立的空目录，保留原有笔记和工作区。如已安装旧版，请先在系统设置中卸载或导出备份。",AutoSize=false,Width=542,Height=74,Left=30,Top=68};
             var info=new Label{Text="程序目录",AutoSize=true,Left=30,Top=148};
-            var path=new TextBox {Text=Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),@"Programs\Noesis-0.10.0"),Left=32,Top=176,Width=437};
+            var path=new TextBox {Text=Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),@"Programs\Noesis"),Left=32,Top=176,Width=437};
             var browse=new Button{Text="浏览…",Left=480,Top=173,Width=80,Height=30};
             var desktop=new CheckBox{Text="创建桌面快捷方式",Checked=true,AutoSize=true,Left=32,Top=216};
             var go=new Button{Text="安装",Left=365,Top=263,Width=97,Height=36,FlatStyle=FlatStyle.Flat,ForeColor=Color.White,BackColor=Color.FromArgb(40,91,80)};

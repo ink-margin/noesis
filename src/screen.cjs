@@ -238,7 +238,10 @@ module.exports = async function mount(io) {
     readerState = null;
     pop.textContent = '';
     veil.textContent = '';
-    if (typeof wake === 'function' && typeof init !== 'undefined' && init) wake();
+    if (typeof wake === 'function' && typeof init !== 'undefined' && init) {
+      if (world) wakeAtlas();
+      else wake();
+    }
   }
   let W = innerWidth,
     H = innerHeight;
@@ -1772,18 +1775,47 @@ module.exports = async function mount(io) {
       tabs.push(tab);
     }
     div(box,'lookExample','水面初平云脚低');
+    const zhFonts=[
+      '微软雅黑','宋体','楷体','仿宋','黑体','等线','思源宋体','思源黑体','霞鹜文楷',
+      '苹方-简','PingFang SC','Songti SC','Kaiti SC','华文宋体','华文楷体','华文仿宋','华文细黑','华文中宋',
+      '新宋体','隶书','幼圆','方正书宋','Noto Serif SC','Noto Sans SC','Hiragino Sans GB','Microsoft YaHei UI'
+    ];
+    const enFonts=[
+      'Times New Roman','Georgia','Garamond','Palatino Linotype','Palatino','Cambria','Baskerville',
+      'Book Antiqua','Didot','Hoefler Text','Constantia',
+      'Helvetica Neue','Helvetica','Arial','Calibri','Segoe UI','Inter','Verdana','Trebuchet MS','Tahoma',
+      'Gill Sans','Optima','Futura',
+      'Consolas','Cascadia Mono','JetBrains Mono','Menlo','Courier New'
+    ];
+    const presetMap=new Map([...zhFonts,...enFonts].map(f=>[f.toLowerCase(),f]));
     const fontRow=div(box,'lookField');
-    put(fontRow,'label','','文字字体').htmlFor='fontChoice';
-    const font=field(fontRow,'跟随主题或输入本机字体',look.font);font.id='fontChoice';
-    font.setAttribute('list','fontList');
-    const opts=put(box,'datalist');opts.id='fontList';
-    for(const face of ['宋体','微软雅黑','楷体','等线','仿宋','思源宋体','思源黑体','Microsoft YaHei UI','Georgia','Inter'])
-      put(opts,'option').value=face;
+    put(fontRow,'label','','文字字体').htmlFor='fontSelect';
+    const fontSelect=put(fontRow,'select');fontSelect.id='fontSelect';
+    const addOpt=(parent,value,text)=>{const o=put(parent,'option','',text);o.value=value;return o};
+    addOpt(fontSelect,'','跟随主题');
+    const zhGroup=put(fontSelect,'optgroup');zhGroup.label='中文字体';
+    for(const f of zhFonts)addOpt(zhGroup,f,f);
+    const enGroup=put(fontSelect,'optgroup');enGroup.label='英文字体';
+    for(const f of enFonts)addOpt(enGroup,f,f);
+    addOpt(fontSelect,'__custom__','自定义本机字体…');
+    const customRow=div(box,'lookField lookCustomFont');
+    put(customRow,'label','','字体名称').htmlFor='fontChoice';
+    const font=field(customRow,'输入已安装的本机字体名',look.font);font.id='fontChoice';
+    let customOpen=!!(look.font&&!presetMap.has(look.font.toLowerCase()));
     const fontChange=()=>{
+      if(!customOpen)return true;
       const value=A.fontName(font.value);
       if(font.value.trim()&&!value){say('请填写单个字体名称，最多 60 个字');return false}
       if(value!==look.font)paintLook({...look,font:value});
       return true;
+    };
+    fontSelect.onchange=()=>{
+      if(fontSelect.value==='__custom__'){
+        customOpen=true;customRow.hidden=false;font.value=look.font;font.focus();font.select?.();
+        return;
+      }
+      customOpen=false;customRow.hidden=true;font.value=fontSelect.value;
+      if(fontSelect.value!==look.font)paintLook({...look,font:fontSelect.value});
     };
     font.onchange=fontChange;
     const ranges=[];
@@ -1799,13 +1831,20 @@ module.exports = async function mount(io) {
     btn(bg,'主题色','',()=>set({...look,bg:A.themes[look.theme].bg}));
     function sync(updateFont=true){
       for(const tab of tabs)tab.setAttribute('aria-pressed',String(tab.dataset.look===look.theme));
-      if(updateFont)font.value=look.font;
+      if(updateFont){
+        const matched=look.font?presetMap.get(look.font.toLowerCase()):'';
+        if(!customOpen&&(!look.font||matched)){
+          fontSelect.value=matched||'';customRow.hidden=true;font.value=matched||'';
+        }else{
+          customOpen=true;fontSelect.value='__custom__';customRow.hidden=false;font.value=look.font;
+        }
+      }
       for(const {key,i,v,unit} of ranges){i.value=String(look[key]);v.textContent=look[key]+unit}
       color.value=look.bg;code.textContent=look.bg.toUpperCase();
     }
-    sync();div(box,'settingNote','所有工作区共用。字体留空可跟随主题，动态强度调到 0 可静止。');
+    sync();div(box,'settingNote','所有工作区共用。字体可直接下拉切换，动态强度调到 0 可静止。');
     const end=div(box,'row end');
-    btn(end,'恢复默认','',()=>set(A.normalize()));
+    btn(end,'恢复默认','',()=>{customOpen=false;set(A.normalize())});
     btn(end,'取消','',close);
     btn(end,'应用','',()=>{
       if(!fontChange())return;
@@ -2225,7 +2264,7 @@ module.exports = async function mount(io) {
     neighbors,
     common;
   let old = performance.now(),
-    motion = 0,inkTime=0,wetUntil=0,
+    motion = 0,ambientTime=0,inkTime=0,wetUntil=0,
     renderReq = 0,
     lastZ = -2;
   let level=-1, lastReadable=null, emptyNotice=null,hoverTips='',lastHover='',hoverSet=null;
@@ -2570,60 +2609,9 @@ module.exports = async function mount(io) {
       x = b.x,
       y = b.y + 11 * z,
       rx = b.w * 0.57 + 133 * z,
-      ry = b.h * 0.58 + 95 * z,
-      phase = idx * 1.745;
-    if(look.theme!=='white'){
-      scene.group(c,x,y,rx,ry,ink,idx,alpha,level,c!==washes,groupId);
-      if(c===washes&&look.theme==='space')currents.add(groupId,x,y,rx,ry,ink,alpha,level);
-      return;
-    }
-    c.save();
-    c.translate(x, y);
-    c.scale(rx, ry);
-    const path = (bias, s) => {
-      const n = 80;
-      c.beginPath();
-      for (let j = 0; j <= n; j++) {
-        const a = (tau * j) / n,
-          rad =
-            s +
-            0.054 * Math.sin(a * 3 + phase + t * 0.27 + bias) +
-            0.035 * Math.sin(5 * a + t * 0.34 - phase) +
-            0.022 * Math.cos(2 * a - t * 0.18 + phase) +
-            0.014 * Math.sin(7 * a + phase + bias);
-        const xx = rad * Math.cos(a),
-          yy = rad * Math.sin(a);
-        if (j === 0) c.moveTo(xx, yy);
-        else c.lineTo(xx, yy);
-      }
-      c.closePath();
-    };
-    const gr = c.createRadialGradient(-0.13, -0.07, 0.06, 0, 0, 1.18);
-    gr.addColorStop(0, ink + '49');
-    gr.addColorStop(0.62, ink + '2e');
-    gr.addColorStop(1, ink + '04');
-    c.globalAlpha = alpha;
-    path(0, 1);
-    c.fillStyle = gr;
-    c.fill();
-    c.strokeStyle = ink + '30';
-    c.lineWidth = 0.85 / Math.sqrt(rx * ry);
-    c.stroke();
-    path(1.2, 0.953);
-    c.strokeStyle = ink + '14';
-    c.stroke();
-    c.restore();
-    for (let i=0;i<pts.length;i+=Math.max(1,Math.ceil(pts.length/90))){
-      const [xx, yy] = pts[i];
-      if(c===washes&&!inRange(xx,yy,140,140))continue;
-      const r = 101 * z;
-      const g = c.createRadialGradient(xx, yy, 0, xx, yy, r);
-      g.addColorStop(0, ink + '25');
-      g.addColorStop(1, ink + '00');
-      c.globalAlpha = alpha * 0.87;
-      dot(c, xx, yy, r, g);
-    }
-    c.globalAlpha = 1;
+      ry = b.h * 0.58 + 95 * z;
+    scene.group(c,x,y,rx,ry,ink,idx,alpha,level,c!==washes,groupId);
+    if(c===washes)currents.add(groupId,x,y,rx,ry,ink,alpha,level);
   }
   function miniProjection(p, w, h) {
     const r = bounds(Object.values(p.xy));
@@ -2647,7 +2635,8 @@ module.exports = async function mount(io) {
     const skyMap=look.theme==='space'&&scene.night;
     scene.galaxy(c,x,y,w*1.13,h*1.33,p.id);
     if (!Object.keys(p.xy).length) {
-      if(look.theme!=='space'||!scene.night)dot(c, x, y, 26, '#87ac9f25');
+      if(look.theme==='white')scene.group(c,x,y,54,34,'#6d9b8c',0,.86,0,true,p.id);
+      else if(look.theme!=='space'||!scene.night)dot(c, x, y, 26, '#87ac9f25');
       return;
     }
     let i = 0;
@@ -2671,8 +2660,11 @@ module.exports = async function mount(io) {
     }
   }
   const atlasNodes=$('atlasNodes'), atlasLinks=$('atlasLinks'), linkInk=atlasLinks.getContext('2d');
+  const atlasFx=$('atlasFx')||(()=>{const v=put(atlas,'canvas');v.id='atlasFx';return v})();
+  const fxInk=atlasFx.getContext('2d');
   const previews=new Map(),visible=new Map(),badges=new Map(),pageW=374,pageH=246;
-  let atlasXY=null,atlasModel=null,atlasReq=0,flight=null,showingAtlas=false,idlePreview=0,
+  let atlasXY=null,atlasModel=null,atlasReq=0,atlasAnimReq=0,atlasOld=performance.now(),atlasTime=0,atlasBridges=[],
+      flight=null,showingAtlas=false,idlePreview=0,
       wheelEntry=-Infinity, mapHover='', mapDirty=true, mapPlan=[],atlasLast='', lastWorldId='';
   const mapPoint=pt=>project(pt,worldCam);
   function cancelPreviews(){
@@ -2716,9 +2708,41 @@ module.exports = async function mount(io) {
     const c=canvas.getContext('2d');c.scale(scale,scale);
     const view=miniProjection(p,pageW-28,h-18);
     mini(c,p,pageW/2,h/2,pageW-28,h-18,db,groups,edges,view);
+    const {r,s}=view;
+    const pos=k=>[pageW/2+(p.xy[k][0]-r.x)*s,h/2+(p.xy[k][1]-r.y)*s];
+    const metaGroups=[],metaColors={};
+    for(const g of groups){
+      for(const k of g.ids)metaColors[k]=g.ink;
+      if(!g.wash||!g.ids.length)continue;
+      const pts=g.ids.filter(k=>own(p.xy,k)).map(pos);
+      if(!pts.length)continue;
+      const b=bounds(pts);
+      metaGroups.push({
+        id:g.id,x:b.x,y:b.y+11*s,rx:b.w*.57+133*s,ry:b.h*.58+95*s,
+        ink:g.ink,alpha:1.05,seed:R.indexOf(g.id)
+      });
+    }
+    const allKeys=Object.keys(p.xy);
+    const pinned=allKeys.filter(k=>db.thoughts[k]?.pin);
+    const rest=allKeys.filter(k=>!db.thoughts[k]?.pin);
+    const step=Math.max(1,Math.ceil(rest.length/Math.max(1,56-pinned.length)));
+    const sampled=[...pinned,...rest.filter((_,i)=>i%step===0)].slice(0,60);
+    const metaPts=sampled.map(k=>{
+      const [px,py]=pos(k);
+      return {x:px,y:py,ink:metaColors[k]||'#286b5f',pin:!!db.thoughts[k]?.pin,seed:R.indexOf(k)};
+    });
+    const metaEdges=[];
+    for(const e of edges){
+      if(metaEdges.length>=40)break;
+      if(e.dash||!own(p.xy,e.a)||!own(p.xy,e.b))continue;
+      const [ax,ay]=pos(e.a),[bx,by]=pos(e.b);
+      const ink=e.tint||metaColors[e.a]||metaColors[e.b]||'#6f9c8d';
+      metaEdges.push([ax,ay,bx,by,ink,e.dir||0]);
+    }
+    const meta={seed:R.indexOf(p.id),groups:metaGroups,pts:metaPts,edges:metaEdges};
     const title=put(v,'span','',clip(p.title,18));
-    put(v,'small','',groups.length+' 篇笔记 · '+Object.keys(p.xy).length+' 个想法');
-    m={p,v,canvas,title,view};previews.set(p.id,m);
+    put(v,'small','',groups.length+' 篇笔记 · '+allKeys.length+' 个想法');
+    m={p,v,canvas,title,view,meta};previews.set(p.id,m);
     if(previews.size>48){
       for(const [k] of previews)if(!visible.has(k)&&k!==p.id){previews.delete(k);break}
     }
@@ -2797,6 +2821,10 @@ module.exports = async function mount(io) {
       atlasLinks.width=Math.round(W*ratio);atlasLinks.height=Math.round(H*ratio);
       atlasLinks.style.width=W+'px';atlasLinks.style.height=H+'px';
     }
+    if(atlasFx.width!==Math.round(W*ratio)||atlasFx.height!==Math.round(H*ratio)){
+      atlasFx.width=Math.round(W*ratio);atlasFx.height=Math.round(H*ratio);
+      atlasFx.style.width=W+'px';atlasFx.style.height=H+'px';
+    }
     c.setTransform(ratio,0,0,ratio,0,0);c.clearRect(0,0,W,H);
     const out=requestedPages(),keep=new Set(out.map(m=>m.p.id));
     for(const [id,m] of visible)if(!keep.has(id)){m.v.remove();visible.delete(id)}
@@ -2817,7 +2845,7 @@ module.exports = async function mount(io) {
           const symbol=put(v,'i');
           if(look.theme==='space'&&scene.night)scene.thumbnail(symbol,p.id);
           const title=put(v,'span','',clip(p.title,10));
-          m={v,p,lite:true,title};
+          m={v,p,lite:true,title,symbol};
         }
         visible.set(p.id,m);atlasNodes.appendChild(m.v);
       }
@@ -2836,6 +2864,7 @@ module.exports = async function mount(io) {
       }
     }
     const used=new Set();
+    atlasBridges=[];
     for(const br of ix.bridges){
       if(!keep.has(br.l)&&!keep.has(br.r))continue;
       const [x,y]=mapPoint(atlasXY.get(br.l)),[u,v]=mapPoint(atlasXY.get(br.r));
@@ -2845,10 +2874,10 @@ module.exports = async function mount(io) {
       const a=[x,y],b=[u,v],m=[(x+u)/2-dy/dis*bend,(y+v)/2+dx/dis*bend];
       const gap=Math.min(.38,(z<.4?10:Math.min(142*z/(Math.abs(dx)/dis||1e-4),87*z/(Math.abs(dy)/dis||1e-4)))/dis);
       const left=along(a,m,b,gap), right=along(a,m,b,1-gap), midpoint=along(a,m,b,.5);
-      c.beginPath();c.moveTo(...left);
-      c.quadraticCurveTo(2*midpoint[0]-(left[0]+right[0])/2,2*midpoint[1]-(left[1]+right[1])/2,...right);
-      c.lineWidth=hot?2:Math.min(2,.7+.34*Math.log2(br.pairs.length+1));
-      c.strokeStyle=A.dark(look.bg)?(hot?'#a9d9fe':mapHover?'#99bbe44d':'#91b9ddac'):(hot?'#368568':mapHover?'#7ba59742':'#649d8ab0');c.stroke();
+      const ctrl=[2*midpoint[0]-(left[0]+right[0])/2,2*midpoint[1]-(left[1]+right[1])/2];
+      const width=hot?2:Math.min(2,.7+.34*Math.log2(br.pairs.length+1));
+      const stroke=A.dark(look.bg)?(hot?'#a9d9fe':mapHover?'#99bbe44d':'#91b9ddac'):(hot?'#368568':mapHover?'#7ba59742':'#649d8ab0');
+      atlasBridges.push({left,ctrl,right,hot,width,stroke});
       if(z<.3&&!hot)continue;
       let loc;
       for(const t of [.5,.4,.6,.28,.72]){
@@ -2867,7 +2896,69 @@ module.exports = async function mount(io) {
     }
     for(const [k,v] of badges)if(!used.has(k)){v.remove();badges.delete(k)}
     if($('ratio'))$('ratio').textContent=Math.round(z*100)+'%';
+    renderAtlasMotion(atlasTime);
+    wakeAtlas();
     queuePreviews();
+  }
+  function stopAtlasMotion(){
+    if(atlasAnimReq)cancelAnimationFrame(atlasAnimReq);
+    atlasAnimReq=0;
+  }
+  function atlasStill(){
+    return !world||!!flight||paused||reduced.matches||document.hidden||!!veil.children.length||look.motion<=0;
+  }
+  function renderAtlasMotion(t){
+    if(!world||!worldCam)return;
+    const strength=reduced.matches?0:look.motion/100;
+    const z=worldCam.z;
+    const c=linkInk;
+    c.setTransform(ratio,0,0,ratio,0,0);
+    c.clearRect(0,0,W,H);
+    scene.atlasAtmosphere(c,W,H,t,strength,worldCam);
+    for(let i=0;i<atlasBridges.length;i++){
+      const br=atlasBridges[i];
+      c.beginPath();c.moveTo(...br.left);
+      c.quadraticCurveTo(...br.ctrl,...br.right);
+      c.lineWidth=br.width;c.strokeStyle=br.stroke;c.stroke();
+      if(strength>0){
+        const q=(t*(br.hot?.28:.15)+i*.29)%1;
+        const u=(1-Math.cos(tau*q))/2;
+        const pt=along(br.left,br.ctrl,br.right,u);
+        const pulse=A.dark(look.bg)?(br.hot?'#d2eeff':'#99cdfa'):(br.hot?'#2f8365':'#5f9a86');
+        c.fillStyle=pulse+'38';c.beginPath();c.arc(pt[0],pt[1],br.hot?5.2:3.6,0,tau);c.fill();
+        c.fillStyle=A.dark(look.bg)?'#eef7ff':pulse;c.beginPath();c.arc(pt[0],pt[1],br.hot?2.2:1.6,0,tau);c.fill();
+      }
+    }
+    const f=fxInk;
+    f.setTransform(ratio,0,0,ratio,0,0);
+    f.clearRect(0,0,W,H);
+    if(strength<=0)return;
+    let richBudget=16,liteBudget=36;
+    for(const m of visible.values()){
+      const hovered=mapHover===m.p.id;
+      if(m.lite){
+        if(m.symbol&&look.theme==='space'&&scene.night)scene.thumbnail(m.symbol,m.p.id,t*strength);
+        if(liteBudget-->0)scene.atlasLite(f,m.x,m.y,R.indexOf(m.p.id),m.p.id===pid,t,strength,hovered);
+      }else{
+        scene.atlasThumbnail(f,m,z,t,strength,richBudget-->0,hovered);
+      }
+    }
+  }
+  function animateAtlas(now){
+    atlasAnimReq=0;
+    if(atlasStill())return;
+    const dt=Math.min(.041,Math.max(.001,(now-atlasOld)/1000));
+    atlasOld=now;
+    if(!busy)atlasTime+=dt;
+    renderAtlasMotion(atlasTime);
+    if(!atlasStill())wakeAtlas();
+  }
+  function wakeAtlas(){
+    if(atlasStill()){stopAtlasMotion();return}
+    if(!atlasAnimReq){
+      atlasOld=performance.now();
+      atlasAnimReq=requestAnimationFrame(animateAtlas);
+    }
   }
 
   function setupMini(reveal){
@@ -2881,13 +2972,14 @@ module.exports = async function mount(io) {
   }
   function stopFlight(){
     if(atlasReq)cancelAnimationFrame(atlasReq);atlasReq=0;
+    stopAtlasMotion();
     if(flight)cancelAnimationFrame(flight.req);
     flight=null;stage.removeAttribute('data-flight');
     pageLayer.style.transform=pageLayer.style.opacity=atlas.style.opacity='';
   }
   function settleLayers(){
     stopFlight();pageLayer.hidden=pageLayer.inert=world;atlas.hidden=atlas.inert=!world;
-    if(!world){wake();queuePreviews()}else queuePreviews()
+    if(!world){wake();queuePreviews()}else{wakeAtlas();queuePreviews()}
   }
   function fly(entering,previous){
     const m=visible.get(pid);
@@ -2911,7 +3003,7 @@ module.exports = async function mount(io) {
 
   // Cache projections of unmoving geometry. Keep all endpoints available for
   // box selection and long curves crossing the viewport from off-screen.
-  let viewKey='',frameItems=[],frameCurves=[],layoutOrder=[];
+  let viewKey='',frameItems=[],frameCurves=[],frameGroups=[],layoutOrder=[];
   function projectVisible(coords){
     const free=!busy&&!springs.size;
     const id=free?[cam.x,cam.y,cam.z,W,H,lastZ].join('/'):'';
@@ -2940,6 +3032,7 @@ module.exports = async function mount(io) {
     old = now;
     const still = paused || reduced.matches || document.hidden || edit || !!veil.children.length;
     if (!still && !busy && !over && !overLine && now >= hold && look.motion>0) motion += dt;
+    if (!still && look.motion>0) ambientTime += dt;
     const wet=look.theme==='ink'&&!still&&!busy&&look.motion>0&&inkTime<wetUntil;
     if(wet)inkTime+=dt;
     const moving =
@@ -2969,7 +3062,7 @@ module.exports = async function mount(io) {
     }
     const percent=Math.round(cam.z*100)+'%',indicator=$('ratio');
     if(indicator&&indicator.textContent!==percent)indicator.textContent=percent;
-    const t = motion,
+    const t = motion, at = ambientTime,
       z = cam.z, strength=reduced.matches?0:look.motion/100;
     layout();
     scene.view(cam,false,strength>0,hasNebula);
@@ -3038,23 +3131,29 @@ module.exports = async function mount(io) {
                     : '1';
       if(a.opacity!==opacity){v.style.opacity=opacity;a.opacity=opacity}
     }
-    if(drawWash)labels.forEach((label,i)=>{
-      const {g,v,w,h}=label;
-      const bases=g.ids.map(k=>onPage.get(k).base),b=bounds(bases);
-      const active=clusters.includes(g.id)||g.ids.some(k=>activeSet.has(k));
-      const alpha=pathActive?.32:roots&&!active?.49:1;
-      if(drawWash&&g.wash&&inRange(b.x,b.y,b.w*.9+300,b.h*.9+212))
-        cloud(washes,bases,g.ink,i,alpha,clamp(z,.35,1.4),0,g.id);
-      const left=b.x-w/2+(label.dx||0),top=b.t-h/2-clamp(45*z,34,76)+(label.dy||0);
-      label.box=[left,top,w,h];xy(v,left,top);
-      const labelOpacity=String(look.opacity/100*(pathActive?(clusters.includes(g.id)?1:.32):roots&&!active?.54:1));
-      if(label.opacity!==labelOpacity){label.opacity=labelOpacity;v.style.opacity=labelOpacity}
-    });
+    if(drawWash){
+      frameGroups=[];
+      labels.forEach((label,i)=>{
+        const {g,v,w,h}=label;
+        const bases=g.ids.map(k=>onPage.get(k).base),b=bounds(bases);
+        const active=clusters.includes(g.id)||g.ids.some(k=>activeSet.has(k));
+        const alpha=pathActive?.32:roots&&!active?.49:1;
+        if(g.wash&&inRange(b.x,b.y,b.w*.9+300,b.h*.9+212)){
+          const zz=clamp(z,.35,1.4);
+          cloud(washes,bases,g.ink,i,alpha,zz,0,g.id);
+          frameGroups.push({id:g.id,x:b.x,y:b.y+11*zz,rx:b.w*.57+133*zz,ry:b.h*.58+95*zz,ink:g.ink,alpha});
+        }
+        const left=b.x-w/2+(label.dx||0),top=b.t-h/2-clamp(45*z,34,76)+(label.dy||0);
+        label.box=[left,top,w,h];xy(v,left,top);
+        const labelOpacity=String(look.opacity/100*(pathActive?(clusters.includes(g.id)?1:.32):roots&&!active?.54:1));
+        if(label.opacity!==labelOpacity){label.opacity=labelOpacity;v.style.opacity=labelOpacity}
+      });
+    }
     if(drawWash){
       if(look.theme==='space'&&!hasNebula)currents.sky(scene);
       currents.sync(scene);
     }
-    currents.step(t,strength);
+    currents.step(at,strength);
     if(drawWash&&look.theme==='space'&&scene.night){
       for(const a of frameItems)if(!a.outside&&!a.silent){
         const offset=level===4?53:a.n.pin?15:10,height=Math.max(18,a.h-6-offset);
@@ -3065,7 +3164,12 @@ module.exports = async function mount(io) {
         scene.quiet(washes,x+w/2,y+h/2,w,h);
       }
     }
-    drawEdges(hover, t, z, roots);
+    if(look.theme==='white'){
+      scene.whiteBreeze(lines,W,H,at,strength,cam,frameGroups,z);
+    }else if(look.theme==='space'&&scene.night){
+      scene.spaceCosmos(lines,W,H,at,strength,cam,z,level,frameGroups,frameItems,points,activeSet);
+    }
+    drawEdges(hover, at, z, roots);
     if(look.theme!=='white'){
       for(const a of frameItems){
         if(a.outside||a.opacity==='0')continue;
@@ -3076,7 +3180,7 @@ module.exports = async function mount(io) {
           const twin=a.star?.pair;
           if(twin&&a.k<twin&&onPage.has(twin)&&!onPage.get(twin).outside)
             scene.doubleLight(lines,points[a.k],points[twin],Math.min(+a.opacity,+onPage.get(twin).opacity));
-          scene.starPoint(lines,x,y,a.seed,priority,a.selected&&activeSet.size===1,level,z,+a.opacity,t,!!a.n.pin,a.star);
+          scene.starPoint(lines,x,y,a.seed,priority,a.selected&&activeSet.size===1,level,z,+a.opacity,at,!!a.n.pin,a.star);
         }
       }
     }
@@ -3098,8 +3202,9 @@ module.exports = async function mount(io) {
       const sig=pid+':'+cam.x+':'+cam.y+':'+cam.z;
       if(sig!==paintedView){paintedView=sig;stashView();queuePreviews()}
     }
-    const floating=strength>0&&!still&&!busy&&!over&&!overLine&&(items.length||labels.length||currents.active.size);
-    if(!document.hidden&&(floating||moving||wet||springs.size||pendingOverview))wake();
+    const ambientAlive=strength>0&&!still&&(currents.active.size||look.theme==='white'||(look.theme==='space'&&scene.night));
+    const floating=strength>0&&!still&&!busy&&!over&&!overLine&&(items.length||labels.length);
+    if(!document.hidden&&(ambientAlive||floating||moving||wet||springs.size||pendingOverview))wake();
   }
   function wake() {
     if (!world && !flight && !renderReq) renderReq = requestAnimationFrame(animate);
@@ -3778,7 +3883,7 @@ module.exports = async function mount(io) {
       if (ev.repeat) return;
       paused = !paused;
       say(paused ? '已暂停动态' : '已继续动态');
-      if(world)requestMap();else wake();
+      if(world){if(paused)stopAtlasMotion();requestMap()}else wake();
       return;
     }
     if(world){
@@ -3826,18 +3931,19 @@ module.exports = async function mount(io) {
   });
   window.addEventListener('focus',()=>effects.background());
   document.addEventListener('visibilitychange', () => {
-    if(document.hidden)effects.silence();
+    if(document.hidden){effects.silence();stopAtlasMotion()}
     else effects.background();
     if (document.hidden && flight) settleLayers();
-    wake();
+    if(world)wakeAtlas();else wake();
   });
   reduced.addEventListener('change', () => {
     washKey='';
     if (reduced.matches) {
       pendingOverview = null;
+      stopAtlasMotion();
       if (flight) settleLayers();
     }
-    wake();
+    if(world)requestMap();else wake();
   });
   $('logo').onclick = () => (world ? overview() : fit(false));
   A.apply(document.body,look);
