@@ -103,6 +103,12 @@ function installClose() {
         closing = false;
       }
     };
+    window.noesisMenu = act => {
+      if (act === 'reload') return app.reload();
+      if (act === 'switch_folder') return app.switchFolder();
+      if (act === 'reveal') return app.reveal();
+      ui?.menuAction?.(act);
+    };
   }
   if (!keysInstalled) {
     keysInstalled = true;

@@ -10,6 +10,7 @@ async function sandbox(save,files=C.encode(sample())){
     if(cmd==='open_space')return {platform:'windows',path:'fixture',disk:{revision:'r0',files}};
     if(cmd==='save_space'){sent.push(args);return save(args)}
     if(cmd==='write_copy'){sent.push(args);return true}
+    if(cmd==='reveal_space')return true;
     if(cmd==='finish_close')return;
     throw Error(cmd)
   }}}};
@@ -51,5 +52,16 @@ test('malformed Markdown recovery is export only',async()=>{
  const {app,events,sent}=await sandbox(()=>{},files);
  await assert.rejects(app.open(),e=>e.canRescue===true);
  await app.recoverText();assert.equal(events.includes('save_space'),false);assert.ok(sent[0].body.includes('未标记原文'))
+});
+test('native macOS menu bridge forwards UI commands and workspace actions',async()=>{
+ const menuCalls=[];
+ const {app,events,handle}=await sandbox(async()=>'r1');
+ handle.menuAction=act=>menuCalls.push(act);
+ await app.open();app.ready(handle);
+ window.noesisMenu('settings');
+ window.noesisMenu('back');
+ window.noesisMenu('reveal');
+ assert.deepEqual(menuCalls,['settings','back']);
+ assert.ok(events.includes('reveal_space'));
 });
 

@@ -2,8 +2,8 @@
 const vm=require("node:vm"), make=require("../tools/build.cjs"), fixture=require("./fixture.cjs");
 const script=new vm.Script(make({
  instrument:s=>s.replace("io.ready?.({",`io.ready?.({
-    get:()=>({pid,cam,world,worldCam,chosen,route,level,previews:previews.size,visible:visible.size,atlasXY,active:pathActive,items,points,labels,frameItems,frameCurves,frameGroups,stable,ix,badges,flight,motion,ambientTime,atlasTime,scene,look,pg:pg()}),
-    groupSettings,paintLook,previewFor,select:selected,follow,zoomTo,fit,render:animate,renderAtlas:animateAtlas,previous,go,overview,refresh,search,openPathReader,change,layout,queuePreviews,edgeAt,continueNext,connect,history,editAt,finish,bridgeMenu,
+    get:()=>({pid,cam,world,worldCam,chosen,route,level,previews:previews.size,visible:visible.size,atlasXY,active:pathActive,items,points,labels,frameItems,frameCurves,frameGroups,stable,ix,badges,flight,motion,ambientTime,atlasTime,scene,look,pg:pg(),reading,paused,scrollMode}),
+    groupSettings,paintLook,previewFor,select:selected,follow,zoomTo,fit,render:animate,renderAtlas:animateAtlas,previous,go,overview,refresh,search,openPathReader,enterReading,change,layout,queuePreviews,edgeAt,continueNext,connect,history,editAt,finish,bridgeMenu,menuAction,
     editOne:k=>change(()=>{db.thoughts[k].body+='修改'}),
   `),
  boot:`
@@ -22,8 +22,10 @@ const script=new vm.Script(make({
    }
  }
  let written=S.clone(d);
- req('./screen.cjs')({platform:()=> 'windows',frameAction:async()=>false,
- open:async()=>({platform:'windows',db:d,baseline:written,status:'本地工作区'}),
+ const plat=window.hostPlatform||'windows';
+ req('./screen.cjs')({platform:()=>plat,frameAction:async act=>window.onFrameAction?window.onFrameAction(act):false,
+ open:async()=>({platform:plat,db:d,baseline:written,prefs:window.initPrefs||null,status:'本地工作区'}),
+ prefs:v=>{window.lastPrefs=v},
  save:v=>{window.lastPatch=codec.plan(v,written);written=v;},draft(){},page(){},ready(ui){window.ui=ui;}
  }).catch(e=>{console.error(e.stack);window.error=e});
  `}));

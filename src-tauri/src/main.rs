@@ -502,13 +502,16 @@ fn frame_action(window: tauri::WebviewWindow, action: String) -> Result<bool, St
     match action.as_str() {
         "minimize" => window.minimize().map_err(msg)?,
         "toggle_maximize" => {
-            if window.is_maximized().map_err(msg)? {
-                window.unmaximize().map_err(msg)?
-            } else {
-                window.maximize().map_err(msg)?
+            if !window.is_fullscreen().unwrap_or(false) {
+                if window.is_maximized().map_err(msg)? {
+                    window.unmaximize().map_err(msg)?
+                } else {
+                    window.maximize().map_err(msg)?
+                }
             }
         }
         "is_maximized" => {}
+        "is_fullscreen" => return window.is_fullscreen().map_err(msg),
         "drag" => window.start_dragging().map_err(msg)?,
         "close" => {
             window.close().map_err(msg)?;
@@ -527,8 +530,24 @@ fn request_close(app: &tauri::AppHandle) -> bool {
         .is_some()
 }
 #[cfg(target_os = "macos")]
+fn dispatch_menu(app: &tauri::AppHandle, action: &str) {
+    let cmd = match action {
+        "settings" | "new_page" | "save" | "export" | "reveal" | "switch_folder"
+        | "reload" | "search" | "back" | "overview" | "bookmarks" | "zoom_in"
+        | "zoom_out" | "zoom_fit" | "toggle_motion" | "guide" => action,
+        _ => return,
+    };
+    if let Some(web) = app.get_webview_window("main") {
+        let _ = web.eval(&format!(
+            "if(window.noesisMenu){{window.noesisMenu('{}')}}",
+            cmd
+        ));
+    }
+}
+#[cfg(target_os = "macos")]
 fn build_macos_menu(app: &tauri::App) -> tauri::Result<tauri::menu::Menu<tauri::Wry>> {
     use tauri::menu::{Menu, MenuItem, PredefinedMenuItem, Submenu};
+    let settings = MenuItem::with_id(app, "settings", "设置…", true, Some("CmdOrCtrl+,"))?;
     let quit = MenuItem::with_id(app, "quit", "退出 Noesis", true, Some("CmdOrCtrl+Q"))?;
     let app_menu = Submenu::with_items(
         app,
@@ -536,6 +555,8 @@ fn build_macos_menu(app: &tauri::App) -> tauri::Result<tauri::menu::Menu<tauri::
         true,
         &[
             &PredefinedMenuItem::about(app, Some("关于 Noesis"), None)?,
+            &PredefinedMenuItem::separator(app)?,
+            &settings,
             &PredefinedMenuItem::separator(app)?,
             &PredefinedMenuItem::services(app, Some("服务"))?,
             &PredefinedMenuItem::separator(app)?,
@@ -546,8 +567,31 @@ fn build_macos_menu(app: &tauri::App) -> tauri::Result<tauri::menu::Menu<tauri::
             &quit,
         ],
     )?;
+    let new_page = MenuItem::with_id(app, "new_page", "新建页面", true, Some("CmdOrCtrl+N"))?;
+    let save = MenuItem::with_id(app, "save", "立即保存", true, Some("CmdOrCtrl+S"))?;
+    let export = MenuItem::with_id(app, "export", "导出与备份…", true, Some("CmdOrCtrl+E"))?;
+    let reveal = MenuItem::with_id(app, "reveal", "打开工作区文件夹", true, None::<&str>)?;
+    let switch_folder =
+        MenuItem::with_id(app, "switch_folder", "切换本地工作区…", true, None::<&str>)?;
+    let reload = MenuItem::with_id(app, "reload", "重新读取本地笔记", true, Some("CmdOrCtrl+R"))?;
+    let file_menu = Submenu::with_items(
+        app,
+        "文件",
+        true,
+        &[
+            &new_page,
+            &save,
+            &PredefinedMenuItem::separator(app)?,
+            &export,
+            &PredefinedMenuItem::separator(app)?,
+            &reveal,
+            &switch_folder,
+            &reload,
+        ],
+    )?;
     // Provide native clipboard shortcuts for WKWebView inputs while leaving
     // Cmd+Z / Cmd+Shift+Z for Noesis's own canvas undo/redo history.
+    let search = MenuItem::with_id(app, "search", "全库搜索…", true, Some("CmdOrCtrl+K"))?;
     let edit_menu = Submenu::with_items(
         app,
         "编辑",
@@ -557,6 +601,34 @@ fn build_macos_menu(app: &tauri::App) -> tauri::Result<tauri::menu::Menu<tauri::
             &PredefinedMenuItem::copy(app, Some("复制"))?,
             &PredefinedMenuItem::paste(app, Some("粘贴"))?,
             &PredefinedMenuItem::select_all(app, Some("全选"))?,
+            &PredefinedMenuItem::separator(app)?,
+            &search,
+        ],
+    )?;
+    let back = MenuItem::with_id(app, "back", "返回上一层", true, Some("CmdOrCtrl+["))?;
+    let overview = MenuItem::with_id(app, "overview", "全局页面视图", true, None::<&str>)?;
+    let bookmarks = MenuItem::with_id(app, "bookmarks", "空间书签…", true, Some("CmdOrCtrl+D"))?;
+    let zoom_in = MenuItem::with_id(app, "zoom_in", "放大", true, Some("CmdOrCtrl+="))?;
+    let zoom_out = MenuItem::with_id(app, "zoom_out", "缩小", true, Some("CmdOrCtrl+-"))?;
+    let zoom_fit = MenuItem::with_id(app, "zoom_fit", "居中看全页", true, Some("CmdOrCtrl+0"))?;
+    let toggle_motion =
+        MenuItem::with_id(app, "toggle_motion", "暂停 / 继续动态", true, None::<&str>)?;
+    let view_menu = Submenu::with_items(
+        app,
+        "视图",
+        true,
+        &[
+            &back,
+            &overview,
+            &bookmarks,
+            &PredefinedMenuItem::separator(app)?,
+            &zoom_in,
+            &zoom_out,
+            &zoom_fit,
+            &PredefinedMenuItem::separator(app)?,
+            &toggle_motion,
+            &PredefinedMenuItem::separator(app)?,
+            &PredefinedMenuItem::fullscreen(app, Some("进入全屏"))?,
         ],
     )?;
     let window_menu = Submenu::with_items(
@@ -570,7 +642,19 @@ fn build_macos_menu(app: &tauri::App) -> tauri::Result<tauri::menu::Menu<tauri::
             &PredefinedMenuItem::close_window(app, Some("关闭窗口"))?,
         ],
     )?;
-    Menu::with_items(app, &[&app_menu, &edit_menu, &window_menu])
+    let guide = MenuItem::with_id(app, "guide", "Noesis 使用方法", true, None::<&str>)?;
+    let help_menu = Submenu::with_items(app, "帮助", true, &[&guide])?;
+    Menu::with_items(
+        app,
+        &[
+            &app_menu,
+            &file_menu,
+            &edit_menu,
+            &view_menu,
+            &window_menu,
+            &help_menu,
+        ],
+    )
 }
 fn main() {
     // Noesis 0.8 fixed.2 used this same dedicated profile via an external launcher.
@@ -611,10 +695,16 @@ fn main() {
             });
             Ok(())
         })
-        .on_menu_event(|app, event| {
-            if event.id() == "quit" && !request_close(app) {
-                app.exit(0);
+        .on_menu_event(|app, event| match event.id().as_ref() {
+            "quit" => {
+                if !request_close(app) {
+                    app.exit(0);
+                }
             }
+            #[cfg(target_os = "macos")]
+            id => dispatch_menu(app, id),
+            #[cfg(not(target_os = "macos"))]
+            _ => {}
         })
         .on_window_event(|window, event| {
             if let WindowEvent::CloseRequested { api, .. } = event {

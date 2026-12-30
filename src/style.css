@@ -58,9 +58,12 @@ body[data-host='windows'] #frame .frame-drag {
 }
 body[data-host='macos'] #frame .frame-drag {
   top: 0;
-  left: 96px;
+  left: 80px;
   right: 8px;
   height: 36px;
+}
+body[data-host='macos'][data-fullscreen='1'] #frame .frame-drag {
+  left: 8px;
 }
 #frame .win-controls {
   position: absolute;
@@ -102,8 +105,13 @@ body[data-host='macos'] #frame .frame-drag {
 #planes.select {
   cursor: crosshair;
 }
-#planes.move {
-  cursor: grabbing;
+#planes.panReady,
+#planes.panReady * {
+  cursor: grab !important;
+}
+#planes.move,
+#planes.move * {
+  cursor: grabbing !important;
 }
 #planes.typing {
   cursor: text;
@@ -1066,7 +1074,8 @@ body[data-host=macos] #frame .frame-drag{height:var(--rail)}
   justify-content:space-between;padding:0 var(--rail-pad);gap:44px;z-index:5;pointer-events:none
 }
 body[data-host=windows] #ribbon{padding-right:141px}
-body[data-host=macos] #ribbon{padding-left:98px}
+body[data-host=macos] #ribbon{padding-left:84px;transition:padding-left .18s ease}
+body[data-host=macos][data-fullscreen='1'] #ribbon{padding-left:var(--rail-pad)}
 #ribbon #top,#ribbon #right{
   position:static;min-width:0;display:flex;align-items:center;pointer-events:auto
 }

@@ -167,4 +167,115 @@ test('right-click performs layered smart back without breaking text input contex
  assert.equal(h.event('win:mouseup',{button:3,target:h.all.planes}),true);
  h.tick();assert.equal(u.get().pid,startPid);
 });
+test('macOS trackpad pan, pinch zoom, pinch-out reading, shortcuts, Space-pan, titlebar zoom & fullscreen sync',async()=>{
+ const frameCalls=[];
+ let isFull=false;
+ const h=await mount(null,1440,900,true,undefined,{
+  hostPlatform:'macos',
+  navigator:{platform:'MacIntel'},
+  onFrameAction:act=>{frameCalls.push(act);return act==='is_fullscreen'?isFull:false},
+ });
+ const u=h.ui;
+ assert.equal(h.all.body.dataset.host,'macos');
+ assert.equal(h.all.body.dataset.fullscreen,undefined);
+ assert.ok(frameCalls.includes('is_fullscreen'));
+
+ // 1. Fullscreen sync on resize & double-click top drag bar triggers toggle_maximize on macOS.
+ isFull=true;
+ h.event('win:resize');
+ await new Promise(r=>setImmediate(r));
+ assert.equal(h.all.body.dataset.fullscreen,'1');
+ isFull=false;
+ h.event('win:resize');
+ await new Promise(r=>setImmediate(r));
+ assert.equal(h.all.body.dataset.fullscreen,undefined);
+ const dragBar=h.all.frame.children.find(el=>el.className==='frame-drag');
+ assert.ok(dragBar);
+ h.event(':dblclick',{target:dragBar});
+ assert.ok(frameCalls.includes('toggle_maximize'));
+
+ // 2. Two-finger swipe pans in 2D on macOS (both page view and overview), while ctrl/meta+wheel zooms.
+ const c0={...u.get().cam};
+ h.event('planes:wheel',{deltaX:40,deltaY:60,deltaMode:0});
+ assert.ok(u.get().cam.x>c0.x && u.get().cam.y>c0.y,'two-finger swipe should pan X and Y');
+ assert.equal(u.get().cam.z,c0.z,'two-finger pan should not change zoom');
+ const zBeforePinch=u.get().cam.z;
+ h.event('planes:wheel',{deltaY:-12,deltaMode:0,ctrlKey:true});
+ h.tick();
+ assert.ok(u.get().cam.z>zBeforePinch,'ctrlKey pinch wheel should zoom in');
+ u.overview();h.tick();
+ const wc0={...u.get().worldCam};
+ h.event('planes:wheel',{deltaX:30,deltaY:-20,deltaMode:0});
+ assert.ok(u.get().worldCam.x>wc0.x && u.get().worldCam.y<wc0.y,'two-finger swipe should pan overview');
+ h.event('win:keydown',{key:'[',code:'BracketLeft',metaKey:true});
+ h.tick();
+ assert.equal(u.get().world,false,'Cmd+[ should exit overview');
+
+ // 3. Pinch-in gesture exits 360% full-text reading cleanly.
+ const readOrigin={...u.get().cam};
+ u.enterReading('ka',readOrigin);
+ assert.ok(u.get().reading);
+ u.get().reading.until=0;
+ assert.equal(h.event('shade:gesturestart',{scale:1,target:h.all.shade}),true);
+ assert.equal(h.event('shade:gesturechange',{scale:0.82,target:h.all.shade}),true);
+ assert.equal(u.get().reading,null,'pinch-in should exit reading');
+ assert.equal(h.all.shade.children.length,0);
+
+ // 4. Mac keyboard shortcuts: Cmd+, opens settings; Cmd+/- zooms; Backspace & Cmd+Backspace delete thoughts.
+ assert.equal(h.event('win:keydown',{key:'，',code:'Comma',metaKey:true}),true);
+ assert.match(h.all.shade.textContent,/触控板与滚轮/);
+ h.event('win:keydown',{key:'Escape'});
+ assert.equal(h.all.shade.children.length,0);
+ const z0=u.get().cam.z;
+ assert.equal(h.event('win:keydown',{key:'=',code:'Equal',metaKey:true}),true);
+ h.tick();
+ assert.ok(u.get().cam.z>z0,'Cmd+= should zoom in');
+ u.select('ka');
+ const countBefore=Object.keys(u.snapshot().db.thoughts).length;
+ assert.equal(h.event('win:keydown',{key:'Backspace'}),true);
+ assert.match(h.all.shade.textContent,/从所有页面删除/,'Backspace should open delete confirmation');
+ click(h.all.shade.children[0].children.at(-1).children.find(b=>b.textContent==='删除'));
+ assert.equal(Object.keys(u.snapshot().db.thoughts).length,countBefore-1,'confirming Backspace delete should remove thought');
+ u.history();
+ assert.equal(Object.keys(u.snapshot().db.thoughts).length,countBefore);
+ u.select('ka');
+ assert.equal(h.event('win:keydown',{key:'Backspace',metaKey:true}),true);
+ assert.match(h.all.shade.textContent,/从所有页面删除/,'Cmd+Backspace should open delete confirmation');
+ click(h.all.shade.children[0].children.at(-1).children.find(b=>b.textContent==='删除'));
+ assert.equal(Object.keys(u.snapshot().db.thoughts).length,countBefore-1,'confirming Cmd+Backspace delete should remove thought');
+ u.history();
+
+ // 5. Space + drag pans even in box-select mode over a node.
+ h.event('win:keydown',{key:'s'});
+ h.event('win:keydown',{key:' ',code:'Space'});
+ assert.equal(h.all.planes.className,'panReady');
+ const panStart={...u.get().cam};
+ const nodeEl=h.all.nodes.children.find(el=>el.dataset.k==='ka');
+ h.event('planes:pointerdown',{pointerId:9,button:0,clientX:400,clientY:400,target:nodeEl});
+ h.event('win:pointermove',{pointerId:9,clientX:460,clientY:450});
+ h.event('win:pointerup',{pointerId:9,clientX:460,clientY:450});
+ h.event('win:keyup',{key:' ',code:'Space'});
+ assert.ok(u.get().cam.x<panStart.x && u.get().cam.y<panStart.y,'Space+drag should pan instead of dragging note or box-selecting');
+
+ // 6. menuAction handles native macOS menu commands cleanly.
+ u.menuAction('toggle_motion');
+ assert.equal(u.get().paused,true);
+ u.menuAction('toggle_motion');
+ assert.equal(u.get().paused,false);
+ u.menuAction('guide');
+ assert.match(h.all.shade.textContent,/触控板双指滑动漫游/);
+ u.menuAction('back');
+ assert.equal(h.all.shade.children.length,0);
+});
+test('macOS wheel-zoom preference falls back to classic scroll-wheel zoom',async()=>{
+ const h=await mount(null,1440,900,true,undefined,{
+  hostPlatform:'macos',
+  navigator:{platform:'MacIntel'},
+  initPrefs:{mode:'auto',scroll:'zoom'},
+ });
+ const u=h.ui,z0=u.get().cam.z;
+ h.event('planes:wheel',{deltaY:-100,deltaMode:0});
+ h.tick();
+ assert.ok(u.get().cam.z>z0,'wheel-zoom preference should zoom directly on vertical wheel');
+});
 

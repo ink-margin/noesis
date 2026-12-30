@@ -61,6 +61,8 @@ module.exports = async function mount(io) {
     maximized = false,
     maxBtn = null,
     composing = false,
+    spacePan = false,
+    readGesture = null,
     pendingRead = null, reading = null, readerState = null;
 
   window.addEventListener(
@@ -119,6 +121,14 @@ module.exports = async function mount(io) {
       ? '<svg aria-hidden="true" width="12" height="12" viewBox="0 0 12 12" fill="none" stroke="currentColor" stroke-width="1.1"><path d="M3.5 3.5V2H10v6.5H8.5M2 3.5h6.5V10H2z"/></svg>'
       : '<svg aria-hidden="true" width="12" height="12" viewBox="0 0 12 12" fill="none" stroke="currentColor" stroke-width="1.1"><rect x="2" y="2" width="8" height="8"/></svg>';
   }
+  function syncFullscreen(state) {
+    if (host !== 'macos') {
+      delete document.body.dataset.fullscreen;
+      return;
+    }
+    if (state) document.body.dataset.fullscreen = '1';
+    else delete document.body.dataset.fullscreen;
+  }
   function setupHost(platform) {
     host = io.demo ? 'web' : typeof platform === 'string' ? platform : '';
     canFrame = !io.demo && (host === 'windows' || host === 'macos') && typeof io.frameAction === 'function';
@@ -130,6 +140,7 @@ module.exports = async function mount(io) {
     else delete document.body.dataset.host;
     if (isMac && host === 'web') document.body.dataset.mac = '1';
     else delete document.body.dataset.mac;
+    delete document.body.dataset.fullscreen;
 
     frame.textContent = '';
     maxBtn = null;
@@ -154,14 +165,21 @@ module.exports = async function mount(io) {
     };
     dragBar.addEventListener('pointerup', clearDrag);
     dragBar.addEventListener('pointercancel', clearDrag);
+    dragBar.addEventListener('dblclick', ev => {
+      if (ev.target !== dragBar) return;
+      dragArm = null;
+      io.frameAction('toggle_maximize')
+        .then(v => {
+          if (host === 'windows') syncMaxButton(v);
+        })
+        .catch(() => {});
+    });
+    if (host === 'macos') {
+      io.frameAction('is_fullscreen')
+        .then(syncFullscreen)
+        .catch(() => {});
+    }
     if (host === 'windows') {
-      dragBar.addEventListener('dblclick', ev => {
-        if (ev.target !== dragBar) return;
-        dragArm = null;
-        io.frameAction('toggle_maximize')
-          .then(syncMaxButton)
-          .catch(() => {});
-      });
       const ctrls = div(frame, 'win-controls');
       const mkWin = (act, label, svg) => {
         const b = put(ctrls, 'button');
@@ -333,7 +351,13 @@ module.exports = async function mount(io) {
   const validCam=v=>v&&Number.isFinite(v.x)&&Number.isFinite(v.y)&&v.z>=.01&&v.z<=4;
   const views=new Map(Object.entries(init.views?.pages||{}).filter(([id,v])=>ix.pages.has(id)&&validCam(v)));
   let worldCam=validCam(init.views?.atlas)?init.views.atlas:null, overviewSnap=null, viewTimer=0;
+  const scrollModes = {
+    pan: '触控板优先（双指平移，捏合或 ⌘ 滚轮缩放）',
+    zoom: '滚轮优先（滚轮直接缩放，拖空白或按住空格平移）',
+  };
   let writingMode=Object.hasOwn(F.modes,init.prefs?.mode)?init.prefs.mode:'auto';
+  let scrollMode=init.prefs?.scroll==='zoom'||init.prefs?.scroll==='pan'?init.prefs.scroll:'pan';
+  const savePrefs=()=>io.prefs?.({mode:writingMode,scroll:scrollMode});
   const seenAt=new Map(Object.entries(init.views?.read||{}).filter(([k,t])=>own(db.thoughts,k)&&Number.isSafeInteger(t)));
   function markRead(k){
     if(!k||!db.thoughts[k])return;
@@ -1376,13 +1400,18 @@ module.exports = async function mount(io) {
       ['引用','选中想法，点底部「更多操作」设置别名、管理多视图引用、查看时间回溯。移除引用只影响一页，删除会影响所有页面。'],
       ['外观','右上角「更多 → 设置 → 外观」可调整字体、颜色、透明度和动态强度。'],
       ['音效','在「更多 → 设置 → 音效」试听各主题、调节音量或关闭声音。音效跟随当前外观。'],
-      ['看','滚轮调整远近。拖动空白漫游，按 0 看全页。悬停圆点预览文字。对准想法放大到 360% 阅读全文，按 Esc 返回。'],
-      ['全局','Tab 进出全局。拖动页面自由摆放，滚轮缩放，单击页面进入。点击线上的数字查看跨页联系。按 0 看全局。'],
+      [
+        '看',
+        isMac
+          ? '触控板双指滑动漫游，双指捏合（或 ⌘ 滚轮）缩放；按住空格可随时拖动。按 0 看全页，悬停圆点预览。对准想法放大到 360% 阅读全文，按 Esc、右键或双指捏合返回。'
+          : '滚轮调整远近，拖动空白或按住空格漫游，按 0 看全页。悬停圆点预览文字。对准想法放大到 360% 阅读全文，按 Esc 或鼠标右键返回。',
+      ],
+      ['全局','Tab 进出全局。拖动页面自由摆放，'+(isMac?'双指滑动漫游、捏合缩放':'滚轮缩放')+'，单击页面进入。点击线上的数字查看跨页联系。按 0 看全局。'],
       ['续写','在「更多 → 设置 → 接着写的方向」选择智能、折行、向右、向下或环绕。'],
       [
         '连',
         '选中想法，拖出旁边的 + 到文字或空处。点击线写关系。点「沿线」逐步读，' +
-          (isMac ? '⌥ ←' : 'Alt + ←') +
+          (isMac ? '⌘ [ / ⌥ ←' : 'Alt + ←') +
           ' 或鼠标右键均可一层层返回。',
       ],
       ['组', 'Shift 点选或框选 → 组成笔记。点群落名可改色、改名，拖动名称可搬动整篇。'],
@@ -1403,9 +1432,9 @@ module.exports = async function mount(io) {
   }
   function more(b) {
     close();
-    item(pop,'设置',settings,'settings','外观、音效与写作');
+    item(pop,'设置',settings,'settings',isMac?'⌘ ,':'外观、音效与写作');
     item(pop,paused?'继续动态':'暂停动态',()=>{
-      paused=!paused;close();if(world)requestMap();else wake();
+      close();toggleMotion(false);
     },paused?'play':'pause','M');
     item(pop,'使用方法',guide,'help','?');
     put(pop,'hr');
@@ -1659,10 +1688,19 @@ module.exports = async function mount(io) {
     item(box,'接着写的方向',()=>{
       const pane=modal('接着写的方向','只影响新写的想法。');
       for(const [mode,title] of Object.entries(F.modes))item(pane,title,()=>{
-        writingMode=mode;io.prefs?.({mode});settings();
+        writingMode=mode;savePrefs();settings();
       },mode===writingMode?'check':'');
       btn(div(pane,'row end'),'返回','',settings);
     },'next',F.modes[writingMode]);
+    if(isMac){
+      item(box,'触控板与滚轮',()=>{
+        const pane=modal('触控板与滚轮','双指捏合与 ⌘ 滚轮随时可缩放；按住空格拖动随时可平移。');
+        for(const [mode,title] of Object.entries(scrollModes))item(pane,title,()=>{
+          scrollMode=mode;savePrefs();settings();
+        },mode===scrollMode?'check':'');
+        btn(div(pane,'row end'),'返回','',settings);
+      },'hand',scrollMode==='pan'?'双指平移':'滚轮缩放');
+    }
     btn(div(box,'row end'),'完成','',close);
   }
   function soundSettings(){
@@ -2363,12 +2401,12 @@ module.exports = async function mount(io) {
     reading.stream=stream;
     const foot=div(box,'deepFooter');
     put(foot,'span','',Array.from(n.body.replace(/\s/g,'')).length+' 字');
-    put(foot,'span','','Esc 返回　·　在页边向下滚动缩回');
+    put(foot,'span','',isMac?'Esc / 右键 / 双指捏合返回　·　页边下滑缩回':'Esc / 右键返回　·　在页边向下滚动缩回');
     stream.focus();
   }
   function endReading(){
     const r=reading;
-    reading=null;veil.classList.remove('deep');
+    reading=null;readGesture=null;veil.classList.remove('deep');
     // Restore the anchor even if the user switched reading or editing modes.
     if(r){cam={...r.origin};goal={...r.origin};clearPendingZoom();wake()}
   }
@@ -3401,6 +3439,7 @@ module.exports = async function mount(io) {
     springs.clear();
     refresh();
   }
+  const stageRestClass = () => (spacePan ? 'panReady' : tool === 'select' || source ? 'select' : '');
   stage.addEventListener('pointerdown', ev => {
     if(ev.button>1||busy||edit||veil.children.length||ev.target.closest?.('.bridgeCount'))return;
     if(flight)settleLayers();hideTip();
@@ -3410,9 +3449,10 @@ module.exports = async function mount(io) {
     const { clientX: x, clientY: y } = ev,
       d = identify(ev.target);
     goal = { ...cam };
+    const handPan = spacePan && ev.button === 0;
     const kind = lens?'pan':world
       ? 'mini'
-      : ev.button === 1
+      : handPan || ev.button === 1
         ? 'pan'
         : source || d.start
           ? 'link'
@@ -3453,7 +3493,7 @@ module.exports = async function mount(io) {
       start: d.start,
     };
     if(kind==='mini'){
-      busy.mapCam={...worldCam};busy.mapKeys=d.page&&ev.button===0?(marked.includes(d.page)?marked.slice():[d.page]):[];
+      busy.mapCam={...worldCam};busy.mapKeys=!handPan&&d.page&&ev.button===0?(marked.includes(d.page)?marked.slice():[d.page]):[];
       busy.mapStart=busy.mapKeys.map(k=>[k,atlasXY.get(k).slice()]);
     }
     if(keys.length){busy.before=remember();effects.activate(look.theme,true)}
@@ -3530,7 +3570,7 @@ module.exports = async function mount(io) {
     busy = null;
     over = '';
     rect.style.display = 'none';
-    stage.className = tool === 'select' || source ? 'select' : '';
+    stage.className = stageRestClass();
     for (const s of springs.values()) s.tx = s.ty = 0;
     const { clientX: x, clientY: y } = ev,
       target = identify(document.elementFromPoint(x, y)),
@@ -3620,7 +3660,10 @@ module.exports = async function mount(io) {
   stage.addEventListener('lostpointercapture',interrupted);
   window.addEventListener('blur', () => {
     composing = false;
+    spacePan = false;
+    readGesture = null;
     cancelAction();effects.silence(.026);
+    stage.className = stageRestClass();
     over = '';
     wake();
   });
@@ -3649,10 +3692,12 @@ module.exports = async function mount(io) {
       const x = typeof ev.clientX === 'number' ? ev.clientX : W / 2,
         y = typeof ev.clientY === 'number' ? ev.clientY : H / 2;
       if (world) {
+        if (flight) settleLayers();
         mapZoom(factor,x,y,identify(ev.target).page);
         return;
       }
       close();
+      hideTip();
       zoomTo(goal.z * factor, x, y,true,identify(ev.target).k||'');
     },
     { passive: false }
@@ -3667,10 +3712,41 @@ module.exports = async function mount(io) {
     { passive: false }
   );
 
+  veil.addEventListener(
+    'gesturestart',
+    ev => {
+      if (!reading) return;
+      ev.preventDefault();
+      readGesture = { start: ev.scale || 1 };
+    },
+    { passive: false }
+  );
+  veil.addEventListener(
+    'gesturechange',
+    ev => {
+      if (!readGesture) return;
+      ev.preventDefault();
+      if (reading && performance.now() > reading.until && (ev.scale || 1) < readGesture.start * 0.88) {
+        readGesture = null;
+        close();
+      }
+    },
+    { passive: false }
+  );
+  veil.addEventListener(
+    'gestureend',
+    ev => {
+      if (!readGesture) return;
+      ev.preventDefault();
+      readGesture = null;
+    },
+    { passive: false }
+  );
+
   window.addEventListener(
     'wheel',
     ev => {
-      if (ev.ctrlKey && !stage.contains(ev.target)) {
+      if ((ev.ctrlKey || (isMac && ev.metaKey)) && !stage.contains(ev.target)) {
         ev.preventDefault();
       }
     },
@@ -3680,13 +3756,14 @@ module.exports = async function mount(io) {
     'wheel',
     ev => {
       ev.stopPropagation();
+      const pinch = ev.ctrlKey || (isMac && ev.metaKey);
       if(reading&&ev.deltaY>0&&performance.now()>reading.until){
         const body=reading.stream;
-        if(ev.ctrlKey||!body.contains(ev.target)||body.scrollHeight<=body.clientHeight+1){
+        if(pinch||!body.contains(ev.target)||body.scrollHeight<=body.clientHeight+1){
           ev.preventDefault();close();return;
         }
       }
-      if (ev.target === veil || ev.ctrlKey) ev.preventDefault();
+      if (ev.target === veil || pinch) ev.preventDefault();
     },
     { passive: false }
   );
@@ -3700,22 +3777,53 @@ module.exports = async function mount(io) {
         unit = ev.deltaMode === 2 ? H : ev.deltaMode === 1 ? 16 : 1,
         rawX = (ev.deltaX || 0) * unit,
         rawY = (ev.deltaY || 0) * unit,
-        horizDominant = !ev.ctrlKey && Math.abs(rawX) > Math.abs(rawY);
+        pinchZoom = ev.ctrlKey || (isMac && ev.metaKey);
+      if (isMac && !pinchZoom && scrollMode === 'pan') {
+        if (!rawX && !rawY) return;
+        close();
+        hideTip();
+        clearPendingZoom();
+        if (flight) settleLayers();
+        const dx = clamp(rawX, -240, 240),
+          dy = clamp(rawY, -240, 240);
+        if (world) {
+          if (worldCam) {
+            worldCam = {
+              x: worldCam.x + dx / worldCam.z,
+              y: worldCam.y + dy / worldCam.z,
+              z: worldCam.z,
+            };
+            requestMap();
+            stashView();
+          }
+          return;
+        }
+        cam = goal = {
+          x: cam.x + dx / cam.z,
+          y: cam.y + dy / cam.z,
+          z: cam.z,
+        };
+        zoomAnchor = null;
+        wake();
+        return;
+      }
+      const horizDominant = !pinchZoom && Math.abs(rawX) > Math.abs(rawY);
       if (horizDominant) return;
-      const d = clamp(rawY, -180, 180);
+      const d = clamp(rawY, -180, 180),
+        finePinch = isMac && ev.ctrlKey && ev.deltaMode === 0 && Math.abs(rawY) < 40;
       if (world) {
         if(!d)return;
         if(d>0&&performance.now()-wheelEntry<235)return;
         if(flight&&d<0&&flight.pose?.a<.55){overview();return}
         if(flight)settleLayers();
-        mapZoom(Math.exp(-d*.0025),x,y,identify(ev.target).page);
+        mapZoom(Math.exp(-d*(finePinch?.0085:.0025)),x,y,identify(ev.target).page);
         return;
       }
       if (!d) return;
       close();
       const baseZ = (pendingOverview && d < 0) || !zoomAnchor ? cam.z : goal.z;
       hideTip();
-      zoomTo(baseZ * Math.exp(-d * 0.0026), x, y, true,identify(ev.target).k||'');
+      zoomTo(baseZ * Math.exp(-d * (finePinch ? 0.009 : 0.0026)), x, y, true,identify(ev.target).k||'');
     },
     { passive: false }
   );
@@ -3742,13 +3850,91 @@ module.exports = async function mount(io) {
     },
     true
   );
-  function allowNativeContextMenu(target) {
+  function isTextInput(target) {
     for (let el = target; el; el = el.parentElement || el.parent) {
       const tag = (el.tagName || '').toLowerCase();
-      if (tag === 'input' || tag === 'textarea' || el.isContentEditable) return true;
+      if (tag === 'input' || tag === 'textarea' || tag === 'select' || el.isContentEditable) return true;
     }
+    return false;
+  }
+  function allowNativeContextMenu(target) {
+    if (isTextInput(target)) return true;
     const sel = window.getSelection?.()?.toString();
     return !!(sel && sel.trim().length > 0);
+  }
+  function zoomAction(kind) {
+    if (edit || busy || readerState) return;
+    if (reading) {
+      if (kind === 'out') close();
+      return;
+    }
+    if (veil.children.length || pop.children.length) return;
+    if (world && !lens) {
+      if (kind === 'fit') mapHome();
+      else if (kind === 'in') mapZoom(1.25);
+      else if (kind === 'out') mapZoom(0.8);
+      return;
+    }
+    if (kind === 'fit') fit(false);
+    else if (kind === 'in') zoomTo(goal.z * 1.25);
+    else if (kind === 'out') zoomTo(goal.z / 1.25);
+  }
+  function toggleMotion(announce = true) {
+    paused = !paused;
+    if (announce) say(paused ? '已暂停动态' : '已继续动态');
+    if (world) {
+      if (paused) stopAtlasMotion();
+      requestMap();
+    } else wake();
+  }
+  function menuAction(act) {
+    if (act === 'save') {
+      if (edit) {
+        if (finish()?.ok) persist(true);
+      } else persist(true);
+      return;
+    }
+    if (act === 'back') {
+      if (!edit && !isTextInput(document.activeElement)) smartBack();
+      return;
+    }
+    if (act === 'zoom_in') return zoomAction('in');
+    if (act === 'zoom_out') return zoomAction('out');
+    if (act === 'zoom_fit') return zoomAction('fit');
+    if (act === 'toggle_motion') {
+      if (!edit && !busy) toggleMotion(true);
+      return;
+    }
+    if (edit || busy || reading || readerState) return;
+    if (act === 'settings') {
+      close();
+      settings();
+    } else if (act === 'guide') {
+      close();
+      guide();
+    } else if (act === 'overview') {
+      overview();
+    } else if (act === 'bookmarks') {
+      if (!lens) {
+        close();
+        bookmarks();
+      }
+    } else if (act === 'search') {
+      if (!lens) {
+        close();
+        search();
+      }
+    } else if (act === 'new_page') {
+      if (!lens) {
+        close();
+        newPage();
+      }
+    } else if (act === 'export') {
+      if (!lens) {
+        close();
+        exportMenu($('right'));
+      }
+    }
   }
   function smartBack() {
     if (pendingRead) {
@@ -3808,13 +3994,27 @@ module.exports = async function mount(io) {
       smartBack();
     }
   });
+  window.addEventListener('keyup', ev => {
+    if ((ev.code === 'Space' || ev.key === ' ') && spacePan) {
+      spacePan = false;
+      if (!busy) stage.className = stageRestClass();
+    }
+  });
   window.addEventListener('keydown', ev => {
     if (inComposition(ev)) return;
     const k = ev.key.toLowerCase(),
-      mod = ev.ctrlKey || ev.metaKey;
+      code = ev.code || '',
+      mod = ev.ctrlKey || ev.metaKey,
+      macBack = isMac && ev.metaKey && !ev.shiftKey && !ev.altKey && (k === '[' || code === 'BracketLeft'),
+      macPrefs = isMac && ev.metaKey && !ev.shiftKey && !ev.altKey && (k === ',' || code === 'Comma'),
+      modZoom =
+        mod &&
+        !ev.altKey &&
+        (k === '+' || k === '=' || k === '-' || k === '_' || k === '0' || code === 'Equal' || code === 'Minus' || code === 'Digit0');
 
     if(reading){
-      if(k==='escape'||(!mod&&k==='-')){ev.preventDefault();if(!ev.repeat)close()}
+      if(k==='escape'||macBack||k==='-'||((mod)&&code==='Minus')){ev.preventDefault();if(!ev.repeat)close()}
+      else if(modZoom){ev.preventDefault()}
       else if(k==='tab'){
         ev.preventDefault();
         const options=[...veil.querySelectorAll('button'),reading.stream];
@@ -3824,7 +4024,7 @@ module.exports = async function mount(io) {
       return;
     }
     if (readerState) {
-      if (k === 'escape') {
+      if (k === 'escape' || macBack) {
         ev.preventDefault();
         if (!ev.repeat) closePathReader();
         return;
@@ -3898,8 +4098,37 @@ module.exports = async function mount(io) {
       }
       return;
     }
-    if (veil.children.length || pop.children.length || busy || ev.target.matches?.('input,textarea,select'))
+    if (isTextInput(ev.target) || ev.target.matches?.('input,textarea,select')) return;
+    if (macBack) {
+      ev.preventDefault();
+      if (!ev.repeat) smartBack();
       return;
+    }
+    if (macPrefs) {
+      ev.preventDefault();
+      if (!ev.repeat && !busy) {
+        close();
+        settings();
+      }
+      return;
+    }
+    if (veil.children.length || pop.children.length || busy) return;
+    if (modZoom) {
+      ev.preventDefault();
+      if (!ev.repeat) {
+        const zKind = k === '0' || code === 'Digit0' ? 'fit' : k === '-' || k === '_' || code === 'Minus' ? 'out' : 'in';
+        zoomAction(zKind);
+      }
+      return;
+    }
+    if (!mod && !ev.altKey && (code === 'Space' || ev.key === ' ')) {
+      ev.preventDefault();
+      if (!ev.repeat) {
+        spacePan = true;
+        stage.className = 'panReady';
+      }
+      return;
+    }
     if(lens){
       if(!mod&&!ev.repeat){
         if(['1','2','3'].includes(k))focusOn(lens.root,Number(k));
@@ -3925,6 +4154,11 @@ module.exports = async function mount(io) {
       if (!ev.repeat) previous();
       return;
     }
+    if (isMac && ev.metaKey && !ev.shiftKey && !ev.altKey && k === 'backspace' && !world && chosen.length) {
+      ev.preventDefault();
+      if (!ev.repeat) remove();
+      return;
+    }
     if (mod) {
       if (!['z', 'y', 'k', 'f', 'n', 's', 'e'].includes(k)) return;
       ev.preventDefault();
@@ -3948,9 +4182,7 @@ module.exports = async function mount(io) {
     }
     if (k === 'm') {
       if (ev.repeat) return;
-      paused = !paused;
-      say(paused ? '已暂停动态' : '已继续动态');
-      if(world){if(paused)stopAtlasMotion();requestMap()}else wake();
+      toggleMotion(true);
       return;
     }
     if(world){
@@ -3970,7 +4202,8 @@ module.exports = async function mount(io) {
       resetPick();
       tool = 'select';
       refresh();
-    } else if (k === 'delete' && chosen.length) {
+    } else if ((k === 'delete' || k === 'backspace') && chosen.length) {
+      ev.preventDefault();
       if (!ev.repeat) remove();
     } else if (k === 'enter') {
       ev.preventDefault();
@@ -3985,6 +4218,10 @@ module.exports = async function mount(io) {
     if (canFrame && host === 'windows') {
       io.frameAction('is_maximized')
         .then(syncMaxButton)
+        .catch(() => {});
+    } else if (canFrame && host === 'macos') {
+      io.frameAction('is_fullscreen')
+        .then(syncFullscreen)
         .catch(() => {});
     }
     if(pop.children.length)pop.textContent='';
@@ -4057,6 +4294,7 @@ module.exports = async function mount(io) {
     finish,
     go,
     hostModal: modal,
+    menuAction,
     close,
   });
 };
