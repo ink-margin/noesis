@@ -3,7 +3,7 @@ Windows 10 / 11 x64  ·  需要 WebView2 Evergreen
 
 开始
 先在旧版导出 JSON 并关闭旧版，再复制完整工作区，包含 Noesis 和 .noesis 两个目录。请只使用下面一种启动方式。
-安装版运行 Noesis-0.10.0-Windows-x64-Setup.exe，默认安装到独立的 Noesis 程序目录，支持自选空目录。安装器使用系统的 .NET Framework 4.x。要重装本程序，请先在 Windows 设置的“已安装的应用”中卸载 Noesis。旧版可保留。
+安装版运行 Noesis-0.10.0-Windows-x64-Setup.exe，默认安装到独立的 Noesis 程序目录，支持自选空目录；若电脑缺少 WebView2 运行时，安装器会自动检测并引导一键下载安装微软官方组件。要重装本程序，请先在 Windows 设置的“已安装的应用”中卸载 Noesis。旧版可保留。
 免安装版先完整解压 Portable 文件夹，保留同目录的 WebView2Loader.dll，双击 Noesis.exe。
 两个入口都沿用原有工作区位置。不要在多个窗口或不同版本中同时编辑同一工作区。
 程序未进行商业代码签名。安装及卸载均不包含清理工作区的步骤。

@@ -1,8 +1,11 @@
 using System;
 using System.Drawing;
 using System.IO;
+using System.Net;
 using System.Reflection;
 using System.Security.Cryptography;
+using System.Security.Cryptography.X509Certificates;
+using System.Threading.Tasks;
 using System.Windows.Forms;
 using System.Diagnostics;
 using Microsoft.Win32;
@@ -15,6 +18,9 @@ internal static class Setup {
     const string Product = "Noesis";
     const string Key = @"Software\Microsoft\Windows\CurrentVersion\Uninstall\studio.noesis.notes";
     const string Stamp = "Noesis.install";
+    const string WebView2ClientId = "{F3017226-FE2A-4295-8BDF-00C3A9A7E4C5}";
+    const string WebView2BootstrapUrl = "https://go.microsoft.com/fwlink/p/?LinkId=2124703";
+    const string WebView2PageUrl = "https://developer.microsoft.com/zh-cn/microsoft-edge/webview2/";
     static readonly string[] Payload = {"Noesis.exe", "WebView2Loader.dll", "README.txt", "THIRD-PARTY-NOTICES.txt"};
     static readonly string Self = Assembly.GetExecutingAssembly().Location;
     static readonly string Desktop = Environment.GetFolderPath(Environment.SpecialFolder.DesktopDirectory);
@@ -125,7 +131,53 @@ internal static class Setup {
         dynamic s=Shortcut(folder);
         s.TargetPath=ProgramPath(dir);s.WorkingDirectory=dir;s.Description=Product;s.IconLocation=ProgramPath(dir)+",0";s.Save();
     }
-    static void Install(string input,bool shortcut) {
+    static bool HasWebView2Key(RegistryKey root, string subkey) {
+        try {
+            using (var k = root.OpenSubKey(subkey)) {
+                if (k == null) return false;
+                string pv = k.GetValue("pv") as string;
+                return !String.IsNullOrWhiteSpace(pv) && pv.Trim() != "0.0.0.0";
+            }
+        } catch { return false; }
+    }
+    static bool HasWebView2() {
+        return HasWebView2Key(Registry.LocalMachine, @"SOFTWARE\WOW6432Node\Microsoft\EdgeUpdate\Clients\" + WebView2ClientId)
+            || HasWebView2Key(Registry.LocalMachine, @"SOFTWARE\Microsoft\EdgeUpdate\Clients\" + WebView2ClientId)
+            || HasWebView2Key(Registry.CurrentUser, @"Software\Microsoft\EdgeUpdate\Clients\" + WebView2ClientId);
+    }
+    static void OpenUrl(string url) {
+        try { Process.Start(new ProcessStartInfo(url) { UseShellExecute = true }); } catch {}
+    }
+    static string InstallWebView2Runtime(Action<string> setStatus) {
+        string temp = Path.Combine(Path.GetTempPath(), "Noesis-WebView2Setup-" + Guid.NewGuid().ToString("N") + ".exe");
+        try {
+            try { ServicePointManager.SecurityProtocol |= (SecurityProtocolType)3072; } catch {}
+            try { ServicePointManager.SecurityProtocol |= (SecurityProtocolType)12288; } catch {}
+            setStatus("正在下载微软 WebView2…");
+            using (var client = new WebClient()) {
+                client.Headers.Add("User-Agent", "Noesis-Setup/0.10.0");
+                client.DownloadFile(WebView2BootstrapUrl, temp);
+            }
+            var fi = new FileInfo(temp);
+            if (!fi.Exists || fi.Length < 65536) throw new IOException("下载的安装文件不完整。");
+            using (var fs = File.OpenRead(temp)) {
+                if (fs.ReadByte() != 'M' || fs.ReadByte() != 'Z') throw new IOException("下载的文件不是有效的 Windows 安装程序。");
+            }
+            // Verify Microsoft Authenticode signature before executing.
+            var cert = X509Certificate.CreateFromSignedFile(temp);
+            if (cert == null || cert.Subject == null || cert.Subject.IndexOf("Microsoft Corporation", StringComparison.OrdinalIgnoreCase) < 0)
+                throw new IOException("未能验证微软官方数字签名，已取消运行。");
+            setStatus("正在安装 WebView2…");
+            var proc = Process.Start(new ProcessStartInfo(temp) { UseShellExecute = true });
+            if (proc != null) proc.WaitForExit();
+            return null;
+        } catch (Exception ex) {
+            return ex.Message;
+        } finally {
+            try { if (File.Exists(temp)) File.Delete(temp); } catch {}
+        }
+    }
+    static string Install(string input, bool shortcut) {
         string dir=Validate(input);
         if(Ours(Installed())) throw new IOException("已安装 Noesis。请先在 Windows 设置的“已安装的应用”中卸载旧版。");
         Extract(dir);
@@ -138,28 +190,77 @@ internal static class Setup {
             }
         } catch {RemoveFiles(dir,Uninstaller(dir));throw;}
         try {CreateShortcut(Programs,dir);if(shortcut)CreateShortcut(Desktop,dir);}
-        catch(Exception e){MessageBox.Show("安装完成。快捷方式未全部创建。\n"+e.Message+"\n"+ProgramPath(dir),Product);return;}
-        MessageBox.Show("安装完成。\n"+ProgramPath(dir)+"\n\n请关闭旧版后再打开本版。",Product);
+        catch(Exception e){MessageBox.Show("安装完成。快捷方式未全部创建。\n"+e.Message+"\n"+ProgramPath(dir),Product);}
+        return dir;
     }
     static void Window() {
         using(var f=new Form()) {
+            bool hasWv2 = HasWebView2();
             f.Text="安装 "+Product; f.Font=new Font("Microsoft YaHei UI",9F);
             f.AutoScaleDimensions=new SizeF(96F,96F); f.AutoScaleMode=AutoScaleMode.Dpi;
-            f.ClientSize=new Size(592,325); f.StartPosition=FormStartPosition.CenterScreen;
+            f.ClientSize=new Size(592,332); f.StartPosition=FormStartPosition.CenterScreen;
             f.FormBorderStyle=FormBorderStyle.FixedDialog;f.MinimizeBox=false;f.MaximizeBox=false;
             f.BackColor=Color.FromArgb(247,249,248); f.ForeColor=Color.FromArgb(39,62,57);
             f.Icon=Icon.ExtractAssociatedIcon(Self);
             var title=new Label{Text="Noesis   ·   思想漫游",Font=new Font(f.Font.FontFamily,18F),AutoSize=true,Left=26,Top=21};
-            var detail=new Label{Text="Windows x64    /    需要 WebView2 运行时\n\n安装到独立的空目录，保留原有笔记和工作区。如已安装旧版，请先在系统设置中卸载或导出备份。",AutoSize=false,Width=542,Height=74,Left=30,Top=68};
-            var info=new Label{Text="程序目录",AutoSize=true,Left=30,Top=148};
-            var path=new TextBox {Text=Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),@"Programs\Noesis"),Left=32,Top=176,Width=437};
-            var browse=new Button{Text="浏览…",Left=480,Top=173,Width=80,Height=30};
-            var desktop=new CheckBox{Text="创建桌面快捷方式",Checked=true,AutoSize=true,Left=32,Top=216};
-            var go=new Button{Text="安装",Left=365,Top=263,Width=97,Height=36,FlatStyle=FlatStyle.Flat,ForeColor=Color.White,BackColor=Color.FromArgb(40,91,80)};
-            var cancel=new Button{Text="取消",Left=472,Top=263,Width=88,Height=36,DialogResult=DialogResult.Cancel};
+            string wv2Hint = hasWv2 ? "已检测到 WebView2 运行时" : "未检测到 WebView2 运行时（安装后将引导自动补装）";
+            var detail=new Label{Text="Windows x64    /    " + wv2Hint + "\n\n安装到独立的空目录，保留原有笔记和工作区。如已安装旧版，请先在系统设置中卸载或导出备份。",AutoSize=false,Width=542,Height=76,Left=30,Top=68};
+            var info=new Label{Text="程序目录",AutoSize=true,Left=30,Top=150};
+            var path=new TextBox {Text=Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),@"Programs\Noesis"),Left=32,Top=178,Width=437};
+            var browse=new Button{Text="浏览…",Left=480,Top=175,Width=80,Height=30};
+            var desktop=new CheckBox{Text="创建桌面快捷方式",Checked=true,AutoSize=true,Left=32,Top=218};
+            var status=new Label{Text="",AutoSize=true,Left=32,Top=274,ForeColor=Color.FromArgb(40,91,80)};
+            var go=new Button{Text="安装",Left=365,Top=266,Width=97,Height=36,FlatStyle=FlatStyle.Flat,ForeColor=Color.White,BackColor=Color.FromArgb(40,91,80)};
+            var cancel=new Button{Text="取消",Left=472,Top=266,Width=88,Height=36,DialogResult=DialogResult.Cancel};
             browse.Click+=delegate{using(var b=new FolderBrowserDialog{Description="选择独立的空目录，或新建文件夹"}){if(b.ShowDialog(f)==DialogResult.OK)path.Text=b.SelectedPath;}};
-            go.Click+=delegate {go.Enabled=false;try{Install(path.Text,desktop.Checked);f.Close();}catch(Exception e){MessageBox.Show(e.Message,Product);go.Enabled=true;}};
-            f.Controls.AddRange(new Control[]{title,detail,info,path,browse,desktop,go,cancel}); f.AcceptButton=go; f.CancelButton=cancel;
+            go.Click+=async delegate {
+                go.Enabled=false; browse.Enabled=false; path.Enabled=false; desktop.Enabled=false;
+                try {
+                    string dir = Install(path.Text, desktop.Checked);
+                    if (!HasWebView2()) {
+                        var ans = MessageBox.Show(f,
+                            "Noesis 已安装完成，但当前电脑尚未安装微软 WebView2 运行时（缺少它会导致软件无法启动）。\n\n" +
+                            "是否现在自动下载并安装微软官方 WebView2 组件（仅约 1.8 MB，装完永久有效）？",
+                            Product, MessageBoxButtons.YesNo, MessageBoxIcon.Question, MessageBoxDefaultButton.Button1);
+                        if (ans == DialogResult.Yes) {
+                            cancel.Enabled = false;
+                            Action<string> setStatus = msg => {
+                                if (!f.IsDisposed) f.BeginInvoke((Action)(() => { status.Text = msg; }));
+                            };
+                            string wv2Err = await Task.Run(() => InstallWebView2Runtime(setStatus));
+                            status.Text = "";
+                            if (HasWebView2()) {
+                                MessageBox.Show(f, "安装完成！WebView2 运行时已就绪，现在可以启动 Noesis。\n" + ProgramPath(dir), Product);
+                            } else if (wv2Err != null) {
+                                if (MessageBox.Show(f,
+                                    "自动下载或安装微软 WebView2 运行时未完成：\n" + wv2Err +
+                                    "\n\nNoesis 已安装到：" + ProgramPath(dir) +
+                                    "\n是否打开微软官方下载页手动下载「常青独立安装程序 x64」？",
+                                    Product, MessageBoxButtons.YesNo, MessageBoxIcon.Warning) == DialogResult.Yes) {
+                                    OpenUrl(WebView2PageUrl);
+                                }
+                            } else {
+                                if (MessageBox.Show(f,
+                                    "Noesis 已安装，但仍未检测到 WebView2 运行时。\n" + ProgramPath(dir) +
+                                    "\n\n是否打开微软官网页面手动安装 WebView2？",
+                                    Product, MessageBoxButtons.YesNo, MessageBoxIcon.Information) == DialogResult.Yes) {
+                                    OpenUrl(WebView2PageUrl);
+                                }
+                            }
+                        } else {
+                            MessageBox.Show(f, "Noesis 已安装到：\n" + ProgramPath(dir) + "\n\n如打开时提示缺少 WebView2，请访问微软官网安装 WebView2 运行时。", Product);
+                        }
+                    } else {
+                        MessageBox.Show(f, "安装完成。\n" + ProgramPath(dir), Product);
+                    }
+                    f.Close();
+                } catch(Exception e) {
+                    status.Text = "";
+                    MessageBox.Show(f, e.Message, Product);
+                    go.Enabled=true; browse.Enabled=true; path.Enabled=true; desktop.Enabled=true; cancel.Enabled=true;
+                }
+            };
+            f.Controls.AddRange(new Control[]{title,detail,info,path,browse,desktop,status,go,cancel}); f.AcceptButton=go; f.CancelButton=cancel;
             Application.Run(f);
         }
     }
@@ -190,7 +291,8 @@ internal static class Setup {
         if(!rejected)throw new Exception("Workspace protection");
         Directory.Delete(Path.Combine(temp,".noesis"),false);
         Directory.Delete(temp,false);
-        Console.WriteLine("OK setup file tests (Unicode, occupied path, modified file, unrelated file, workspace protection)");
+        bool hasWv2 = HasWebView2();
+        Console.WriteLine("OK setup file tests (Unicode, occupied path, modified file, unrelated file, workspace protection, WebView2=" + hasWv2 + ")");
         return 0;
 #else
         try {
