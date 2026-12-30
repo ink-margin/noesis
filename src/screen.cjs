@@ -1383,7 +1383,7 @@ module.exports = async function mount(io) {
         '连',
         '选中想法，拖出旁边的 + 到文字或空处。点击线写关系。点「沿线」逐步读，' +
           (isMac ? '⌥ ←' : 'Alt + ←') +
-          ' 返回。',
+          ' 或鼠标右键均可一层层返回。',
       ],
       ['组', 'Shift 点选或框选 → 组成笔记。点群落名可改色、改名，拖动名称可搬动整篇。'],
       ['分合', 'Shift 点选多个群落名 → 移到页面。缩到「所有页面」，Shift 选页预览合并。'],
@@ -3723,6 +3723,7 @@ module.exports = async function mount(io) {
   document.addEventListener(
     'pointerdown',
     e => {
+      if (e.button === 2 || e.button === 3) return;
       if (frame.contains(e.target)) return;
       if (e.target === veil) {
         if (readerState) closePathReader();
@@ -3741,6 +3742,72 @@ module.exports = async function mount(io) {
     },
     true
   );
+  function allowNativeContextMenu(target) {
+    for (let el = target; el; el = el.parentElement || el.parent) {
+      const tag = (el.tagName || '').toLowerCase();
+      if (tag === 'input' || tag === 'textarea' || el.isContentEditable) return true;
+    }
+    const sel = window.getSelection?.()?.toString();
+    return !!(sel && sel.trim().length > 0);
+  }
+  function smartBack() {
+    if (pendingRead) {
+      const r = pendingRead;
+      clearPendingZoom();
+      goal = { ...r.origin };
+      wake();
+      return true;
+    }
+    if (reading) {
+      close();
+      return true;
+    }
+    if (readerState) {
+      closePathReader();
+      return true;
+    }
+    if (busy) {
+      cancelAction();
+      return true;
+    }
+    if (edit) {
+      cancelEdit();
+      return true;
+    }
+    if (pop.children.length || veil.children.length) {
+      close();
+      wake();
+      return true;
+    }
+    if (lens) {
+      exitLens();
+      return true;
+    }
+    if (world) {
+      overview();
+      return true;
+    }
+    if (back.length) {
+      previous();
+      return true;
+    }
+    if (chosen.length || route.length || clusters.length || pickLine || source) {
+      clear();
+      return true;
+    }
+    return false;
+  }
+  window.addEventListener('contextmenu', ev => {
+    if (allowNativeContextMenu(ev.target)) return;
+    ev.preventDefault();
+    smartBack();
+  });
+  window.addEventListener('mouseup', ev => {
+    if (ev.button === 3) {
+      ev.preventDefault();
+      smartBack();
+    }
+  });
   window.addEventListener('keydown', ev => {
     if (inComposition(ev)) return;
     const k = ev.key.toLowerCase(),

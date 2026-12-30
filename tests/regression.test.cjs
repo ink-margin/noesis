@@ -141,4 +141,30 @@ test('floating speed, amplitudes and continuous subpixel text positions match at
  }
  }
 });
+test('right-click performs layered smart back without breaking text input context menus',async()=>{
+ const h=await mount(),u=h.ui;
+ // 1. Right-click inside overview returns to page.
+ u.overview();h.tick();assert.equal(u.get().world,true);
+ assert.equal(h.event('win:contextmenu',{target:h.all.planes}),true);
+ h.tick();assert.equal(u.get().world,false);
+ // 2. Right-click after cross-page jump returns to previous page.
+ const startPid=u.get().pid;
+ u.go('sources');h.tick();assert.equal(u.get().pid,'sources');
+ assert.equal(h.event('win:contextmenu',{target:h.all.planes}),true);
+ h.tick();assert.equal(u.get().pid,startPid);
+ // 3. Right-click when popover/modal is open closes only the modal (no double-back on pointerdown+contextmenu).
+ u.go('sources');h.tick();u.search();
+ assert.ok(h.all.shade.children.length>0);
+ h.event('doc:pointerdown',{button:2,target:h.all.shade});
+ assert.ok(h.all.shade.children.length>0,'right-click pointerdown must not close modal before contextmenu');
+ assert.equal(h.event('win:contextmenu',{target:h.all.shade}),true);
+ assert.equal(h.all.shade.children.length,0);
+ assert.equal(u.get().pid,'sources','closing modal via right-click must not also jump page back');
+ // 4. Right-click inside textarea/input preserves native copy/paste menu.
+ const ta=h.env.document.createElement('textarea');
+ assert.equal(h.event('win:contextmenu',{target:ta}),false);
+ // 5. Mouse side back button (button 3) also navigates back cleanly.
+ assert.equal(h.event('win:mouseup',{button:3,target:h.all.planes}),true);
+ h.tick();assert.equal(u.get().pid,startPid);
+});
 
